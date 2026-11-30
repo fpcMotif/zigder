@@ -382,4 +382,21 @@ test {
     _ = @import("tests/app.zig");
     _ = @import("tests/fileops.zig");
     _ = @import("tests/media.zig");
+    _ = @import("tests/properties.zig");
+    _ = @import("tests/properties_listing.zig");
+    _ = @import("tests/properties_overlay.zig");
+    _ = @import("tests/properties_undo.zig");
+    _ = @import("tests/properties_index.zig");
+    _ = @import("tests/properties_search.zig");
+    _ = @import("tests/properties_fsops.zig");
+    _ = @import("tests/properties_guards.zig");
+    _ = @import("tests/properties_engine.zig");
+    _ = @import("tests/properties_ui.zig");
+    _ = @import("tests/properties_search_large.zig");
+    _ = @import("tests/invariants_engine.zig");
+    _ = @import("tests/invariants_paths.zig");
+    _ = @import("tests/invariants_index.zig");
+    _ = @import("tests/invariants_search.zig");
+    _ = @import("tests/invariants_fs.zig");
+    _ = @import("tests/invariants_machines.zig");
 }

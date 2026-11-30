@@ -160,32 +160,36 @@ fn buildDirMemo(
 
     if (lo > 1 or hi < idx.n) {
         const d_scope = idx.parent()[lo];
-        var chain: [256]u32 = undefined;
         var depth: usize = 0;
         var cur = d_scope;
-        while (cur != 0 and depth < chain.len) {
-            chain[depth] = cur;
-            depth += 1;
+        while (cur != 0) : (depth += 1) {
+            std.debug.assert(depth < idx.d);
             cur = dp[cur];
         }
-        if (cur == 0) {
-            var ci = depth;
-            while (ci > 0) {
-                ci -= 1;
-                const dk: usize = chain[ci];
-                try stepDirMemo(gpa, idx, de, en, pos, matched, name_lookup, &multi_cache, bits, best, npos, dk, dp[dk]);
-            }
-            if (d_scope != 0) {
-                try recordDirHit(gpa, scratch, dir_start, dir_len, lo, hi, d_scope, bits[d_scope], &dir_mask_entries);
-            }
-            const k_lo = @max(@as(usize, 1), lowerBoundEntry(de, lo));
-            const k_hi = lowerBoundEntry(de, hi);
-            for (k_lo..k_hi) |k| {
-                try stepDirMemo(gpa, idx, de, en, pos, matched, name_lookup, &multi_cache, bits, best, npos, k, dp[k]);
-                try recordDirHit(gpa, scratch, dir_start, dir_len, lo, hi, @intCast(k), bits[k], &dir_mask_entries);
-            }
-            return dir_mask_entries;
+        const chain = try gpa.alloc(u32, depth);
+        defer gpa.free(chain);
+        cur = d_scope;
+        for (chain) |*slot| {
+            slot.* = cur;
+            cur = dp[cur];
         }
+        std.debug.assert(cur == 0);
+        var ci = depth;
+        while (ci > 0) {
+            ci -= 1;
+            const dk: usize = chain[ci];
+            try stepDirMemo(gpa, idx, de, en, pos, matched, name_lookup, &multi_cache, bits, best, npos, dk, dp[dk]);
+        }
+        if (d_scope != 0) {
+            try recordDirHit(gpa, scratch, dir_start, dir_len, lo, hi, d_scope, bits[d_scope], &dir_mask_entries);
+        }
+        const k_lo = @max(@as(usize, 1), lowerBoundEntry(de, lo));
+        const k_hi = lowerBoundEntry(de, hi);
+        for (k_lo..k_hi) |k| {
+            try stepDirMemo(gpa, idx, de, en, pos, matched, name_lookup, &multi_cache, bits, best, npos, k, dp[k]);
+            try recordDirHit(gpa, scratch, dir_start, dir_len, lo, hi, @intCast(k), bits[k], &dir_mask_entries);
+        }
+        return dir_mask_entries;
     }
 
     for (1..idx.d) |k| {

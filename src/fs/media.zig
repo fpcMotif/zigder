@@ -17,6 +17,13 @@ extern "c" fn CGContextConcatCTM(ctx: *anyopaque, transform: Affine) void;
 extern "c" fn CGContextDrawPDFPage(ctx: *anyopaque, page: *anyopaque) void;
 extern "c" fn CGImageGetWidth(image: *anyopaque) usize;
 extern "c" fn CGImageGetHeight(image: *anyopaque) usize;
+extern "c" fn CGImageRelease(image: *anyopaque) void;
+extern "c" fn CGImageSourceCreateWithURL(url: objc.Object, options: ?objc.Object) ?*anyopaque;
+extern "c" fn CGImageSourceCreateThumbnailAtIndex(source: *anyopaque, index: usize, options: ?objc.Object) ?*anyopaque;
+extern "c" fn CFRelease(object: *anyopaque) void;
+extern "c" var kCGImageSourceCreateThumbnailFromImageAlways: objc.Object;
+extern "c" var kCGImageSourceCreateThumbnailWithTransform: objc.Object;
+extern "c" var kCGImageSourceThumbnailMaxPixelSize: objc.Object;
 extern "c" fn CGPDFDocumentCreateWithURL(url: objc.Object) ?*anyopaque;
 extern "c" fn CGPDFDocumentRelease(doc: *anyopaque) void;
 extern "c" fn CGPDFDocumentGetNumberOfPages(doc: *anyopaque) usize;
@@ -37,6 +44,11 @@ const large_max_pt: f32 = 64;
 
 pub const Bitmap = struct {
     bgra: []u8,
+    w: u32,
+    h: u32,
+};
+
+pub const ImageSize = struct {
     w: u32,
     h: u32,
 };
@@ -94,25 +106,30 @@ pub fn rasterizeIcon(gpa: std.mem.Allocator, full: []const u8, side: u32) ?[]u8 
 
 pub const IconCache = struct {
     gpa: std.mem.Allocator,
-    live: std.AutoHashMapUnmanaged(u64, ?[]u8) = .empty,
-    retired: std.AutoHashMapUnmanaged(u64, ?[]u8) = .empty,
+    live: std.AutoHashMapUnmanaged(u64, ?u64) = .empty,
+    live_px: std.AutoHashMapUnmanaged(u64, []u8) = .empty,
+    retired: std.AutoHashMapUnmanaged(u64, ?u64) = .empty,
+    retired_px: std.AutoHashMapUnmanaged(u64, []u8) = .empty,
     live_bytes: usize = 0,
-    live_bytes_max: usize = 24 * 1024 * 1024,
+    live_bytes_max: usize = 8 * 1024 * 1024,
+    live_entries_max: u32 = 16 * 1024,
     frame_budget_ns: u64 = 2 * std.time.ns_per_ms,
     frame_spent_ns: u64 = 0,
     frame_draws: u32 = 0,
     deferred: bool = false,
     rasterizer: Rasterizer = .{},
 
-    fn freeMap(gpa: std.mem.Allocator, map: *std.AutoHashMapUnmanaged(u64, ?[]u8)) void {
+    fn freeMap(gpa: std.mem.Allocator, map: *std.AutoHashMapUnmanaged(u64, []u8)) void {
         var it = map.valueIterator();
-        while (it.next()) |px| if (px.*) |bytes| gpa.free(bytes);
+        while (it.next()) |bytes| gpa.free(bytes.*);
         map.deinit(gpa);
     }
 
     pub fn deinit(c: *IconCache) void {
-        freeMap(c.gpa, &c.live);
-        freeMap(c.gpa, &c.retired);
+        c.live.deinit(c.gpa);
+        c.retired.deinit(c.gpa);
+        freeMap(c.gpa, &c.live_px);
+        freeMap(c.gpa, &c.retired_px);
         c.live_bytes = 0;
     }
 
@@ -120,10 +137,15 @@ pub const IconCache = struct {
         c.frame_spent_ns = 0;
         c.frame_draws = 0;
         c.deferred = false;
-        if (c.live_bytes < c.live_bytes_max) return;
-        freeMap(c.gpa, &c.retired);
+        if (c.live_bytes < c.live_bytes_max) {
+            if (c.live.count() < c.live_entries_max) return;
+        }
+        c.retired.deinit(c.gpa);
+        freeMap(c.gpa, &c.retired_px);
         c.retired = c.live;
+        c.retired_px = c.live_px;
         c.live = .empty;
+        c.live_px = .empty;
         c.live_bytes = 0;
     }
 
@@ -132,8 +154,9 @@ pub const IconCache = struct {
         const side = sideForPt(pt);
         const key = cacheKey(full, container) ^ side;
         if (c.live.get(key)) |found| {
-            const bytes = found orelse return null;
-            return .{ .key = key, .bgra = bytes, .side = side };
+            const content = found orelse return null;
+            const bytes = c.live_px.get(content) orelse unreachable;
+            return .{ .key = content, .bgra = bytes, .side = side };
         }
         if (c.frame_draws > 0 and c.frame_spent_ns >= c.frame_budget_ns) {
             c.deferred = true;
@@ -143,13 +166,26 @@ pub const IconCache = struct {
         const drawn = c.rasterizer.icon(c.rasterizer.ctx, c.gpa, full, side);
         c.frame_spent_ns += clock_gettime_nsec_np(clock_uptime_raw) - started;
         c.frame_draws += 1;
-        c.live.put(c.gpa, key, drawn) catch {
-            if (drawn) |bytes| c.gpa.free(bytes);
+        const bytes = drawn orelse {
+            c.live.put(c.gpa, key, null) catch return null;
             return null;
         };
-        const bytes = drawn orelse return null;
-        c.live_bytes += bytes.len;
-        return .{ .key = key, .bgra = bytes, .side = side };
+        std.debug.assert(bytes.len == @as(usize, side) * side * 4);
+        const content = std.hash.Wyhash.hash(side, bytes);
+        const slot = c.live_px.getOrPut(c.gpa, content) catch {
+            c.gpa.free(bytes);
+            return null;
+        };
+        if (slot.found_existing) {
+            c.gpa.free(bytes);
+        } else {
+            slot.value_ptr.* = bytes;
+            c.live_bytes += bytes.len;
+        }
+        const stored = slot.value_ptr.*;
+        std.debug.assert(stored.len == bytes.len);
+        c.live.put(c.gpa, key, content) catch return null;
+        return .{ .key = content, .bgra = stored, .side = side };
     }
 };
 
@@ -307,13 +343,50 @@ fn nativePdfPage(_: ?*anyopaque, gpa: std.mem.Allocator, path: []const u8, index
     return .{ .bitmap = canvas.out, .pages = pages };
 }
 
-fn nativeImage(_: ?*anyopaque, gpa: std.mem.Allocator, path: []const u8, max_w: u32, max_h: u32) ?Bitmap {
+pub fn rasterizeImage(gpa: std.mem.Allocator, path: []const u8, max_w: u32, max_h: u32) ?Bitmap {
+    return nativeImage(null, gpa, path, max_w, max_h);
+}
+
+pub fn decodedImageSize(path: []const u8, side_max: u32) ?ImageSize {
     if (comptime nanoui.ui.portable) return null;
     const pool = objc.Pool.push();
     defer pool.pop();
-    const ns_image = objc.msg(?objc.Object, objc.alloc("NSImage"), "initWithContentsOfFile:", .{objc.nsString(path)}) orelse return null;
-    defer objc.release(ns_image);
-    const cg = objc.msg(?*anyopaque, ns_image, "CGImageForProposedRect:context:hints:", .{ @as(?*objc.CGRect, null), @as(?objc.Object, null), @as(?objc.Object, null) }) orelse return null;
+
+    const cg = decodeImage(path, side_max) orelse return null;
+    defer CGImageRelease(cg);
+
+    const size: ImageSize = .{ .w = @intCast(CGImageGetWidth(cg)), .h = @intCast(CGImageGetHeight(cg)) };
+    std.debug.assert(size.w > 0);
+    std.debug.assert(size.h > 0);
+    return size;
+}
+
+fn decodeImage(path: []const u8, side_max: u32) ?*anyopaque {
+    std.debug.assert(path.len > 0);
+    std.debug.assert(side_max > 0);
+    const url = objc.msg(?objc.Object, objc.class("NSURL"), "fileURLWithPath:", .{objc.nsString(path)}) orelse return null;
+
+    const source = CGImageSourceCreateWithURL(url, null) orelse return null;
+    defer CFRelease(source);
+
+    const yes = objc.msg(objc.Object, objc.class("NSNumber"), "numberWithBool:", .{@as(objc.BOOL, true)});
+    const side = objc.msg(objc.Object, objc.class("NSNumber"), "numberWithUnsignedInt:", .{side_max});
+    const options = objc.msg(objc.Object, objc.class("NSMutableDictionary"), "dictionary", .{});
+    objc.msg(void, options, "setObject:forKey:", .{ yes, kCGImageSourceCreateThumbnailFromImageAlways });
+    objc.msg(void, options, "setObject:forKey:", .{ yes, kCGImageSourceCreateThumbnailWithTransform });
+    objc.msg(void, options, "setObject:forKey:", .{ side, kCGImageSourceThumbnailMaxPixelSize });
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options);
+}
+
+fn nativeImage(_: ?*anyopaque, gpa: std.mem.Allocator, path: []const u8, max_w: u32, max_h: u32) ?Bitmap {
+    if (comptime nanoui.ui.portable) return null;
+    if (max_w == 0 or max_h == 0) return null;
+    const pool = objc.Pool.push();
+    defer pool.pop();
+
+    const cg = decodeImage(path, @max(max_w, max_h)) orelse return null;
+    defer CGImageRelease(cg);
+
     const w: f64 = @floatFromInt(CGImageGetWidth(cg));
     const h: f64 = @floatFromInt(CGImageGetHeight(cg));
     if (w < 1 or h < 1) return null;
@@ -321,5 +394,7 @@ fn nativeImage(_: ?*anyopaque, gpa: std.mem.Allocator, path: []const u8, max_w: 
     const canvas = Canvas.open(gpa, @intFromFloat(@max(1, @round(w * scale))), @intFromFloat(@max(1, @round(h * scale)))) orelse return null;
     defer CGContextRelease(canvas.ctx);
     CGContextDrawImage(canvas.ctx, canvas.frame(), cg);
+    std.debug.assert(canvas.out.w <= max_w);
+    std.debug.assert(canvas.out.h <= max_h);
     return canvas.out;
 }

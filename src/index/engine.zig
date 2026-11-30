@@ -10,6 +10,7 @@ const query_mod = @import("../search/query.zig");
 const search_mod = @import("../search/search.zig");
 const fsevents = @import("fsevents.zig");
 const measure = @import("../measure.zig");
+const rebuild = @import("rebuild.zig");
 
 pub const Waker = struct {
     ctx: ?*anyopaque = null,
@@ -77,6 +78,7 @@ pub const Engine = struct {
     entry_count: std.atomic.Value(u64) = .init(0),
     searcher: search_mod.Searcher,
     waker: ?Waker = null,
+    helper_exe: ?[]const u8 = null,
 
     pub fn init(gpa: std.mem.Allocator) Engine {
         return .{
@@ -178,6 +180,10 @@ pub const Engine = struct {
     }
 
     fn spawnWorkerLocked(self: *Engine, force_scan: bool) !void {
+        if (self.indexing.load(.acquire)) {
+            if (force_scan) self.rescan_wanted.store(true, .release);
+            return;
+        }
         if (self.worker) |th| {
             th.join();
             self.worker = null;
@@ -199,7 +205,9 @@ pub const Engine = struct {
             self.rescan_wanted.store(true, .release);
             return;
         }
-        self.spawnWorkerLocked(true) catch {};
+        self.spawnWorkerLocked(true) catch {
+            if (self.live) |*lv| lv.rebuild_wanted = true;
+        };
     }
 
     pub fn waitIdle(self: *Engine) void {
@@ -491,15 +499,7 @@ pub const Engine = struct {
         if (loaded_idx == null) {
             const root = cfg.scan_root orelse return;
             if (self.stopping.load(.acquire)) return;
-            const skip_paths = tcc.gatedPaths(self.gpa, cfg.home) catch &.{};
-            defer index_read.freePaths(self.gpa, skip_paths);
-            const ev_now = fsevents.currentId();
-            const sync_now = query_mod.nowSecs();
-            var scan_res = walk.scanCancel(self.gpa, root, skip_paths, 4, &self.stopping) catch return;
-            defer scan_res.deinit();
-            if (self.stopping.load(.acquire)) return;
-            index_build.buildFromListings(scan_res.listings.items, ev_now, sync_now, cfg.home, cfg.zidx_path) catch return;
-            measure.releaseHeap();
+            rebuild.run(self.gpa, self.helper_exe, root, cfg.home, cfg.zidx_path, &self.stopping) catch return;
             if (!self.stopping.load(.acquire)) loaded_idx = index_read.Index.load(cfg.zidx_path) catch null;
         }
 

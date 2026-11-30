@@ -2,6 +2,8 @@ const std = @import("std");
 const fmt = @import("fmt.zig");
 const walk = @import("walk.zig");
 
+const assert = std.debug.assert;
+
 pub const FolderTotalEntry = struct {
     name_off: u32,
     name_len: u16,
@@ -40,7 +42,6 @@ pub const Index = struct {
     ntri_posts: usize,
     nhead_posts: usize,
     nby_key: usize,
-    nmarked: usize,
     words: usize,
     zones_len: usize,
     event_id: u64,
@@ -98,7 +99,6 @@ pub const Index = struct {
             .ntri_posts = ntri_posts,
             .nhead_posts = nhead_posts,
             .nby_key = nby_key,
-            .nmarked = nmarked,
             .words = std.math.divCeil(usize, u, 64) catch unreachable,
             .zones_len = std.math.divCeil(usize, n, fmt.ZONE) catch unreachable,
             .event_id = event_id,
@@ -114,7 +114,33 @@ pub const Index = struct {
         {
             return error.InvalidIndex;
         }
+        if (!idx.checkTopology()) return error.InvalidIndex;
         return idx;
+    }
+
+    fn checkTopology(self: *const Index) bool {
+        assert(self.n > 0);
+        assert(self.d > 0 and self.d <= self.n);
+        for (self.parent()) |p| {
+            if (p >= self.d) return false;
+        }
+        for (self.entName()) |id| {
+            if (id >= self.u) return false;
+        }
+        for (self.nameEnts()) |e| {
+            if (e >= self.n) return false;
+        }
+        const de = self.dirEntry();
+        const dp = self.dirParent();
+        const ds = self.dirStart();
+        const dl = self.dirLen();
+        if (dp[0] != 0) return false;
+        for (0..self.d) |k| {
+            if (de[k] >= self.n) return false;
+            if (k > 0 and dp[k] >= k) return false;
+            if (ds[k] > self.n or dl[k] > self.n - ds[k]) return false;
+        }
+        return true;
     }
 
     pub fn deinit(self: *Index) void {
@@ -330,29 +356,28 @@ pub const Index = struct {
             buf[0] = '/';
             return buf[0..1];
         }
+        assert(i < self.n);
         const de = self.dirEntry();
         const dp = self.dirParent();
-        const par = self.parent();
-        var chain: [256]u32 = undefined;
-        chain[0] = @intCast(i);
-        var k: usize = 1;
-        var d = par[i];
-        while (d != 0 and k < chain.len) {
-            chain[k] = de[d];
-            k += 1;
+        var start = buf.len;
+        var entry: u32 = @intCast(i);
+        var d = self.parent()[i];
+        var steps: usize = 0;
+        while (true) : (steps += 1) {
+            assert(steps <= self.d);
+            const nm = self.name(entry);
+            if (start < nm.len + 1) return null;
+            start -= nm.len;
+            @memcpy(buf[start .. start + nm.len], nm);
+            start -= 1;
+            buf[start] = '/';
+            if (d == 0) break;
+            entry = de[d];
             d = dp[d];
         }
-        var len: usize = 0;
-        var j = k;
-        while (j > 0) {
-            j -= 1;
-            const nm = self.name(chain[j]);
-            if (len + 1 + nm.len > buf.len) return null;
-            buf[len] = '/';
-            len += 1;
-            @memcpy(buf[len .. len + nm.len], nm);
-            len += nm.len;
-        }
+        const len = buf.len - start;
+        std.mem.copyForwards(u8, buf[0..len], buf[start..]);
+        assert(buf[0] == '/');
         return buf[0..len];
     }
 

@@ -1,4 +1,5 @@
 const std = @import("std");
+const assert = std.debug.assert;
 const fmt = @import("../index/fmt.zig");
 const index_read = @import("../index/read.zig");
 const walk = @import("../index/walk.zig");
@@ -79,35 +80,37 @@ pub fn dirHasNeg(
     const de = idx.dirEntry();
     const dp = idx.dirParent();
     const en = idx.entName();
-    var chain: [256]u32 = undefined;
+    var above = false;
     var depth: usize = 0;
+    var topmost_match: ?usize = null;
     var cur = d;
-    var out = false;
-    while (cur != 0 and depth < chain.len) {
+    while (cur != 0) : (depth += 1) {
+        assert(depth < idx.d);
         if (cache.get(cur)) |cached| {
-            out = cached;
+            above = cached;
             break;
         }
-        chain[depth] = cur;
-        depth += 1;
+        if (nameHasNeg(idx.uname(en[de[cur]]), neg)) topmost_match = depth;
         cur = dp[cur];
     }
-    var i = depth;
-    while (i > 0) {
-        i -= 1;
-        const dk = chain[i];
-        if (!out) {
-            const nm = idx.uname(en[de[dk]]);
-            for (neg) |nt| {
-                if (fuzzy.tokenMatches(nm, nt)) {
-                    out = true;
-                    break;
-                }
-            }
-        }
-        try cache.put(gpa, dk, out);
+    cur = d;
+    var level: usize = 0;
+    while (level < depth) : (level += 1) {
+        const out = above or (if (topmost_match) |m| level <= m else false);
+        try cache.put(gpa, cur, out);
+        cur = dp[cur];
     }
-    return out;
+    const result = cache.get(d) orelse above;
+    assert(depth == 0 or cache.contains(d));
+    return result;
+}
+
+fn nameHasNeg(nm: []const u8, neg: []const *const fuzzy.Token) bool {
+    assert(neg.len > 0);
+    for (neg) |nt| {
+        if (fuzzy.tokenMatches(nm, nt)) return true;
+    }
+    return false;
 }
 
 pub fn emitSingleEntries(

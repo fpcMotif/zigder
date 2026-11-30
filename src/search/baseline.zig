@@ -21,27 +21,25 @@ fn founderPathBuf(f: *const fmt.FounderIndex, i: usize, buf: []u8) ?[]const u8 {
     }
     const de = f.dirEntry();
     const dp = f.dirParent();
-    const par = f.parent();
-    var chain: [256]u32 = undefined;
-    chain[0] = @intCast(i);
-    var k: usize = 1;
-    var d = par[i];
-    while (d != 0 and k < chain.len) {
-        chain[k] = de[d];
-        k += 1;
+    var start = buf.len;
+    var entry: u32 = @intCast(i);
+    var d = f.parent()[i];
+    var steps: usize = 0;
+    while (steps <= f.d) : (steps += 1) {
+        const nm = f.uname(f.entName()[entry]);
+        if (start < nm.len + 1) return null;
+        start -= nm.len;
+        @memcpy(buf[start .. start + nm.len], nm);
+        start -= 1;
+        buf[start] = '/';
+        if (d == 0) break;
+        if (dp[d] >= d) return null;
+        entry = de[d];
         d = dp[d];
     }
-    var len: usize = 0;
-    var j = k;
-    while (j > 0) {
-        j -= 1;
-        const nm = f.uname(f.entName()[chain[j]]);
-        if (len + 1 + nm.len > buf.len) return null;
-        buf[len] = '/';
-        len += 1;
-        @memcpy(buf[len .. len + nm.len], nm);
-        len += nm.len;
-    }
+    const len = buf.len - start;
+    std.mem.copyForwards(u8, buf[0..len], buf[start..]);
+    std.debug.assert(len > 0 and buf[0] == '/');
     return buf[0..len];
 }
 

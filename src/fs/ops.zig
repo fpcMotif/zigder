@@ -118,6 +118,14 @@ fn isSameDirEntryRename(gpa: std.mem.Allocator, src: []const u8, dst: []const u8
     var dst_st: std.c.Stat = undefined;
     if (lstat(src_z, &src_st) != 0 or lstat(dst_z, &dst_st) != 0) return false;
     if (src_st.dev != dst_st.dev or src_st.ino != dst_st.ino) return false;
+    const is_dir = (src_st.mode & 0o170000) == 0o040000;
+    if (!is_dir) {
+        if (src_st.nlink > 1) {
+            const src_name = std.fs.path.basename(src_clean);
+            const dst_name = std.fs.path.basename(dst_clean);
+            if (!std.ascii.eqlIgnoreCase(src_name, dst_name)) return false;
+        }
+    }
     return !hasExactChild(gpa, dst_parent, std.fs.path.basename(dst_clean));
 }
 
@@ -304,6 +312,96 @@ pub fn removeCreated(gpa: std.mem.Allocator, path: []const u8, is_dir: bool) !vo
         if (st.size != 0) return error.FileNotEmpty;
         if (unlink(pz) != 0) return error.UnlinkFailed;
     }
+}
+
+const tree_pair_count_max: u32 = 1 << 20;
+
+const TreePair = struct {
+    source: []u8,
+    target: []u8,
+
+    fn deinit(pair: TreePair, gpa: std.mem.Allocator) void {
+        gpa.free(pair.source);
+        gpa.free(pair.target);
+    }
+};
+
+pub fn removeUnchangedCopy(gpa: std.mem.Allocator, source: []const u8, target: []const u8) !void {
+    std.debug.assert(source.len > 0);
+    std.debug.assert(target.len > 0);
+    if (!pathExists(target)) return;
+    if (!try copyMatchesSource(gpa, source, target)) return error.CopyChanged;
+    try deleteImmediately(gpa, target);
+}
+
+fn copyMatchesSource(gpa: std.mem.Allocator, source: []const u8, target: []const u8) !bool {
+    std.debug.assert(source.len > 0);
+    std.debug.assert(target.len > 0);
+    var pending: std.ArrayList(TreePair) = .empty;
+    defer {
+        for (pending.items) |pair| pair.deinit(gpa);
+        pending.deinit(gpa);
+    }
+
+    try pushTreePair(gpa, &pending, source, target);
+    var pair_count: u32 = 0;
+    while (pending.pop()) |pair| {
+        defer pair.deinit(gpa);
+        pair_count += 1;
+        if (pair_count > tree_pair_count_max) return false;
+        const source_stat = lstatPath(pair.source) orelse return false;
+        const target_stat = lstatPath(pair.target) orelse return false;
+        if ((source_stat.mode & 0o170000) != (target_stat.mode & 0o170000)) return false;
+        if ((source_stat.mode & 0o170000) == 0o040000) {
+            if (!try pushTreeChildren(gpa, &pending, pair)) return false;
+        } else {
+            if (source_stat.size != target_stat.size) return false;
+            if (source_stat.mtimespec.sec != target_stat.mtimespec.sec) return false;
+            if (source_stat.mtimespec.nsec != target_stat.mtimespec.nsec) return false;
+        }
+    }
+    std.debug.assert(pending.items.len == 0);
+    return true;
+}
+
+fn pushTreeChildren(gpa: std.mem.Allocator, pending: *std.ArrayList(TreePair), pair: TreePair) !bool {
+    std.debug.assert(pair.source.len > 0);
+    std.debug.assert(pair.target.len > 0);
+    var source_listing: walk.Listing = .{ .id = 0 };
+    defer source_listing.deinit(gpa);
+    var target_listing: walk.Listing = .{ .id = 0 };
+    defer target_listing.deinit(gpa);
+
+    if (!walk.listOne(gpa, pair.source, &source_listing)) return false;
+    if (!walk.listOne(gpa, pair.target, &target_listing)) return false;
+    if (source_listing.ents.items.len != target_listing.ents.items.len) return false;
+    for (source_listing.ents.items) |entry| {
+        const name = source_listing.entName(entry);
+        const child_source = try index_read.joinAlloc(gpa, pair.source, name);
+        defer gpa.free(child_source);
+        const child_target = try index_read.joinAlloc(gpa, pair.target, name);
+        defer gpa.free(child_target);
+        try pushTreePair(gpa, pending, child_source, child_target);
+    }
+    return true;
+}
+
+fn pushTreePair(gpa: std.mem.Allocator, pending: *std.ArrayList(TreePair), source: []const u8, target: []const u8) !void {
+    std.debug.assert(source.len > 0);
+    std.debug.assert(target.len > 0);
+    const source_copy = try gpa.dupe(u8, source);
+    errdefer gpa.free(source_copy);
+    const target_copy = try gpa.dupe(u8, target);
+    errdefer gpa.free(target_copy);
+    try pending.append(gpa, .{ .source = source_copy, .target = target_copy });
+}
+
+fn lstatPath(path: []const u8) ?std.c.Stat {
+    var buf: [2048]u8 = undefined;
+    const pz = std.fmt.bufPrintSentinel(&buf, "{s}", .{path}, 0) catch return null;
+    var st: std.c.Stat = undefined;
+    if (lstat(pz, &st) != 0) return null;
+    return st;
 }
 
 pub fn trashItem(gpa: std.mem.Allocator, path: []const u8) ![]u8 {

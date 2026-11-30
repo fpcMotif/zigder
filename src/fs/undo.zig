@@ -108,7 +108,7 @@ fn recordStepDirs(gpa: std.mem.Allocator, dirs: *std.ArrayList([]u8), step: Undo
 fn applyUndoStep(gpa: std.mem.Allocator, step: UndoStep) !void {
     switch (step) {
         .move, .rename => |p| try fs_ops.moveToExactPath(gpa, p.to, p.from),
-        .copy => |p| try fs_ops.deleteImmediately(gpa, p.to),
+        .copy => |p| try fs_ops.removeUnchangedCopy(gpa, p.from, p.to),
         .create_dir => |p| try fs_ops.removeCreated(gpa, p, true),
         .create_file => |p| try fs_ops.removeCreated(gpa, p, false),
         .trash => |t| {

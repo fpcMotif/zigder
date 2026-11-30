@@ -499,6 +499,7 @@ pub const AppState = struct {
 
     pub fn openModalSearch(s: *AppState, is_go: bool) void {
         if (s.overlay.openGoOrSearch(is_go, s.currentPath())) {
+            s.rename.cancel();
             app_sel.syncWatch(s);
         }
     }
