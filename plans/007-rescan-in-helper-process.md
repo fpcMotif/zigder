@@ -97,7 +97,7 @@ Conventions:
 - The Zig version is 0.17 development (`build.zig.zon`: `minimum_zig_version = "0.17.0"`). Standard library names differ from older releases. When unsure of an API, copy a call that already compiles in `src/`.
 - Threads lock with `std.c.pthread_mutex_lock`. Atomic flags use `std.atomic.Value(bool)`.
 - Tests live in `src/tests/*.zig`. `src/tests/engine.zig` is the pattern for engine tests. `src/tests/support.zig` has `TempDir.create`, `sh`, and `buildRootedIndex`.
-- Read `src/STATE_MACHINES.md` section 1 before you edit `src/index/engine.zig`. Its invariant 5 says: "No thread calls `Stream.destroy` or `Thread.join` on a running worker while it holds `mutex`." This plan must not change which locks are held.
+- In `src/index/engine.zig`, nobody destroys a stream or joins a worker while holding `Engine.mutex`. This plan must not change which locks are held.
 - Do not add or change comments, and do not edit Markdown files other than `plans/README.md`. A repository hook blocks those edits.
 
 ## Commands you will need

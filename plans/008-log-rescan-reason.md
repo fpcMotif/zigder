@@ -35,7 +35,7 @@ reason.
 
 - `src/index/engine.zig` — the engine. Four sites request a rescan.
 - `src/index/accel.zig` — has `pub fn writeFd(fd: c_int, bytes: []const u8) void`, used by `src/cli.zig:20` to print. Use it for the log line with `fd = 2`.
-- `src/STATE_MACHINES.md` lists this as open hazard H3: "Every dropped-event flag costs a full scan. The Rust code first replays the gap up to 3 times."
+- This is open hazard H3: every dropped-event flag costs a full scan.
 
 `src/index/engine.zig:291-296` (inside `syncTargets`):
 
@@ -73,7 +73,7 @@ Conventions:
 
 - `tools/lines.zig` fails the build when a file under `src/` has more than 600 lines. `engine.zig` has 591 lines before plan 007 and fewer after it.
 - No new comments. No Markdown edits except `plans/README.md`. A repository hook blocks both.
-- Read `src/STATE_MACHINES.md` section 2 before you edit `engine.zig`. Its invariant: "Stale always leads to a rescan request." This plan must keep every `rescan = true` assignment.
+- `src/tests/state.zig` ("a root rescan event and a dropped-event flag rebuild the index") guards the rule that the index never stays stale silently. This plan must keep every `rescan = true` assignment.
 
 ## Commands you will need
 

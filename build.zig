@@ -150,8 +150,21 @@ pub fn build(b: *std.Build) void {
     lines_run.has_side_effects = true;
     b.step("lines", "Enforce 600-line limit").dependOn(&lines_run.step);
 
-    const check_step = b.step("check", "Run line limit, Debug tests, and ReleaseFast tests");
+    const rules_module = b.createModule(.{
+        .root_source_file = b.path("tools/rules.zig"),
+        .target = b.graph.host,
+        .optimize = .fast,
+    });
+    const rules_run = b.addRunArtifact(b.addExecutable(.{ .name = "rules", .root_module = rules_module }));
+    rules_run.has_side_effects = true;
+    const rules_test_run = b.addRunArtifact(b.addTest(.{ .root_module = rules_module }));
+    const rules_step = b.step("rules", "Enforce read-only views, input-driven UI tests, live doc references, and no new comments");
+    rules_step.dependOn(&rules_test_run.step);
+    rules_step.dependOn(&rules_run.step);
+
+    const check_step = b.step("check", "Run line limit, rules, Debug tests, and ReleaseFast tests");
     check_step.dependOn(&lines_run.step);
+    check_step.dependOn(rules_step);
     check_step.dependOn(&test_run.step);
     check_step.dependOn(&test_fast_run.step);
 }
