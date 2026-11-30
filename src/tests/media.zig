@@ -105,14 +105,64 @@ test "media: list, inspector, and preview share one kind table including symlink
 const MockIconCtx = struct {
     calls: usize = 0,
 
-    fn draw(raw: ?*anyopaque, gpa: std.mem.Allocator, _: []const u8, side: u32) ?[]u8 {
+    fn draw(raw: ?*anyopaque, gpa: std.mem.Allocator, full: []const u8, side: u32) ?[]u8 {
         const ctx: *MockIconCtx = @ptrCast(@alignCast(raw orelse return null));
+        ctx.calls += 1;
+        const bytes = gpa.alloc(u8, @as(usize, side) * side * 4) catch return null;
+        @memset(bytes, 0x42);
+        std.mem.writeInt(u64, bytes[0..8], std.hash.Wyhash.hash(0, full), .little);
+        return bytes;
+    }
+};
+
+const SamePixelsCtx = struct {
+    calls: usize = 0,
+
+    fn draw(raw: ?*anyopaque, gpa: std.mem.Allocator, _: []const u8, side: u32) ?[]u8 {
+        const ctx: *SamePixelsCtx = @ptrCast(@alignCast(raw orelse return null));
         ctx.calls += 1;
         const bytes = gpa.alloc(u8, @as(usize, side) * side * 4) catch return null;
         @memset(bytes, 0x42);
         return bytes;
     }
 };
+
+test "media: IconCache stores equal bitmaps once and stays under its byte cap" {
+    const gpa = std.testing.allocator;
+    var mock: SamePixelsCtx = .{};
+    var cache: fs_media.IconCache = .{
+        .gpa = gpa,
+        .live_bytes_max = 1 << 20,
+        .frame_budget_ns = std.math.maxInt(u64),
+        .rasterizer = .{ .ctx = &mock, .icon = SamePixelsCtx.draw },
+    };
+    defer cache.deinit();
+
+    const d1 = cache.lookup("/a/dir1", true, 16) orelse return error.MissingPixels;
+    const d2 = cache.lookup("/a/dir2", true, 16) orelse return error.MissingPixels;
+    const d3 = cache.lookup("/a/dir3", true, 16) orelse return error.MissingPixels;
+    try std.testing.expectEqual(@as(usize, 3), mock.calls);
+    try std.testing.expectEqual(@as(usize, 32 * 32 * 4), cache.live_bytes);
+    try std.testing.expectEqual(d1.bgra.ptr, d2.bgra.ptr);
+    try std.testing.expectEqual(d1.bgra.ptr, d3.bgra.ptr);
+    try std.testing.expectEqual(d1.key, d2.key);
+    try std.testing.expectEqual(d1.key, d3.key);
+
+    _ = cache.lookup("/a/dir1", true, 16) orelse return error.MissingPixels;
+    try std.testing.expectEqual(@as(usize, 3), mock.calls);
+
+    var pbuf: [64]u8 = undefined;
+    for (0..64) |i| {
+        const full = try std.fmt.bufPrint(&pbuf, "/big/dir{d}", .{i});
+        _ = cache.lookup(full, true, 256) orelse return error.MissingPixels;
+    }
+    try std.testing.expectEqual(@as(usize, 67), mock.calls);
+    try std.testing.expectEqual(@as(usize, 32 * 32 * 4 + 256 * 256 * 4), cache.live_bytes);
+    try std.testing.expect(cache.live_bytes < cache.live_bytes_max);
+
+    const defaults: fs_media.IconCache = .{ .gpa = gpa };
+    try std.testing.expectEqual(@as(usize, 8 * 1024 * 1024), defaults.live_bytes_max);
+}
 
 test "media: IconCache caches hits, respects eviction budget, and frees all pixels on deinit" {
     const gpa = std.testing.allocator;
@@ -145,6 +195,33 @@ test "media: IconCache caches hits, respects eviction budget, and frees all pixe
     cache.beginFrame();
     _ = cache.lookup("/d/four.rs", false, 16) orelse return error.MissingPixels;
     try std.testing.expectEqual(@as(usize, 5), mock.calls);
+}
+
+test "media: IconCache retires a generation when its path entries reach the cap" {
+    const gpa = std.testing.allocator;
+    var mock: SamePixelsCtx = .{};
+    var cache: fs_media.IconCache = .{
+        .gpa = gpa,
+        .live_entries_max = 4,
+        .frame_budget_ns = std.math.maxInt(u64),
+        .rasterizer = .{ .ctx = &mock, .icon = SamePixelsCtx.draw },
+    };
+    defer cache.deinit();
+
+    var pbuf: [64]u8 = undefined;
+    for (0..4) |i| {
+        const full = try std.fmt.bufPrint(&pbuf, "/a/dir{d}", .{i});
+        _ = cache.lookup(full, true, 16) orelse return error.MissingPixels;
+    }
+    try std.testing.expectEqual(@as(usize, 32 * 32 * 4), cache.live_bytes);
+
+    cache.beginFrame();
+    try std.testing.expectEqual(@as(usize, 0), cache.live_bytes);
+    _ = cache.lookup("/a/dir0", true, 16) orelse return error.MissingPixels;
+    try std.testing.expectEqual(@as(usize, 5), mock.calls);
+
+    const defaults: fs_media.IconCache = .{ .gpa = gpa };
+    try std.testing.expectEqual(@as(u32, 16 * 1024), defaults.live_entries_max);
 }
 
 test "media: IconCache defers misses past the frame budget and draws them on later frames" {
@@ -248,6 +325,35 @@ test "media: PreviewCache caches pages, invalidates on mtime change, skips folde
     try std.testing.expectEqual(@as(u32, 0), s_mtime.page);
     try std.testing.expectEqual(@as(u8, 1), s_mtime.bgra[0]);
     try std.testing.expectEqual(@as(usize, 4), mock.pdf_calls);
+}
+
+test "media: native image preview decodes at display size, fits the box, and keeps the aspect ratio" {
+    if (comptime ui.portable) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    const tmp = try support.TempDir.create("/tmp/zigder-img");
+    defer tmp.cleanup();
+    const root = tmp.path();
+
+    support.sh(
+        "sips -s format png -z 800 1600 /System/Library/CoreServices/DefaultDesktop.heic --out '{s}/wide.png' >/dev/null",
+        .{root},
+    ) catch return error.SkipZigTest;
+    var pbuf: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&pbuf, "{s}/wide.png", .{root});
+
+    const decoded = fs_media.decodedImageSize(path, 400) orelse return error.MissingDecode;
+    try std.testing.expectEqual(@as(u32, 400), decoded.w);
+    try std.testing.expectEqual(@as(u32, 200), decoded.h);
+
+    const small = fs_media.rasterizeImage(gpa, path, 400, 400) orelse return error.MissingPreview;
+    defer gpa.free(small.bgra);
+    try std.testing.expectEqual(@as(u32, 400), small.w);
+    try std.testing.expectEqual(@as(u32, 200), small.h);
+
+    const full = fs_media.rasterizeImage(gpa, path, 4000, 4000) orelse return error.MissingPreview;
+    defer gpa.free(full.bgra);
+    try std.testing.expectEqual(@as(u32, 1600), full.w);
+    try std.testing.expectEqual(@as(u32, 800), full.h);
 }
 
 fn findInspectorPreviewRect(t: *ui.Tester) ?ui.Rect {

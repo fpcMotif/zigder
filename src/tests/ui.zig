@@ -2,7 +2,6 @@ const std = @import("std");
 const nanoui = @import("nanoui");
 const ui = nanoui.ui;
 const walk = @import("../index/walk.zig");
-const engine_mod = @import("../index/engine.zig");
 const app_mod = @import("../app/app.zig");
 const session = @import("../app/session.zig");
 const view_mod = @import("../ui/view.zig");

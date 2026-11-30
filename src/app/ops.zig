@@ -70,7 +70,9 @@ pub fn trashSelected(s: *AppState) void {
 pub fn openDeleteModal(s: *AppState) void {
     if (!s.fileActionsAllowed()) return;
     const targets = s.selectedPathsAlloc(s.gpa) catch return;
-    if (!s.overlay.openConfirmDelete(targets)) {
+    if (s.overlay.openConfirmDelete(targets)) {
+        s.rename.cancel();
+    } else {
         index_read.freePaths(s.gpa, targets);
     }
 }

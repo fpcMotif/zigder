@@ -9,10 +9,16 @@ const menus = @import("app/menus.zig");
 const view_mod = @import("ui/view.zig");
 const gpu_rest = @import("ui/gpu_rest.zig");
 const quicklook = @import("fs/quicklook.zig");
+const rebuild = @import("index/rebuild.zig");
+
+extern "c" fn _NSGetExecutablePath(buf: [*]u8, size: *u32) c_int;
 
 pub fn main(init: std.process.Init) !void {
     const gpa = std.heap.c_allocator;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (args.len >= 2 and std.mem.eql(u8, args[1], rebuild.build_flag)) {
+        std.process.exit(rebuild.childMain(gpa, args[2..]));
+    }
 
     const home = try nanoui.path(gpa, .home, "zigder");
     defer gpa.free(home);
@@ -72,9 +78,12 @@ pub fn main(init: std.process.Init) !void {
     engine.setWaker(.{ .ctx = win, .wake = wakeWindow });
     win.on_close = .{ .ctx = &state, .func = onWindowClose };
 
+    var exe_buf: [4096]u8 = @splat(0);
+    var exe_size: u32 = exe_buf.len;
     var idle_rest: gpu_rest.IdleRest = .{};
     if (app.flags.snapshot == null) {
         idle_rest.install(win);
+        if (_NSGetExecutablePath(&exe_buf, &exe_size) == 0) engine.helper_exe = std.mem.sliceTo(&exe_buf, 0);
         try engine.startAsync(zidx_path, founder_path, "/", home, true);
     }
     if (quit_after_ms) |ms| {

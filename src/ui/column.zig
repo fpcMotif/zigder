@@ -5,7 +5,6 @@ const AppState = app_mod.AppState;
 const commands = @import("../app/commands.zig");
 const theme = @import("theme.zig");
 const Palette = theme.Palette;
-const fs_entry = @import("../fs/entry.zig");
 const fs_media = @import("../fs/media.zig");
 const index_read = @import("../index/read.zig");
 const file_icons = @import("file_icons.zig");

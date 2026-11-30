@@ -7,6 +7,9 @@ const search_mod = @import("../search/search.zig");
 const fs_entry = @import("../fs/entry.zig");
 const quicklook = @import("../fs/quicklook.zig");
 const support = @import("support.zig");
+const rebuild = @import("../index/rebuild.zig");
+const fsevents = @import("../index/fsevents.zig");
+const measure = @import("../measure.zig");
 
 test "engine: Waker adapter fires only for watched directory and detaches cleanly" {
     const gpa = std.testing.allocator;
@@ -370,4 +373,140 @@ test "engine: an oversized subtree stays out of the overlay and a full overlay r
     try lv.putOverlay("/cap-test/two", 0, 1, 1, 1);
     try std.testing.expect(!lv.takeRebuildRequest(true));
     try std.testing.expect(lv.takeRebuildRequest(false));
+}
+
+fn readTestPid(path: []const u8) ?c_int {
+    var pbuf: [256]u8 = undefined;
+    const pz = std.fmt.bufPrintSentinel(&pbuf, "{s}", .{path}, 0) catch return null;
+    const c = struct {
+        extern "c" fn open(p: [*:0]const u8, flags: c_int, ...) c_int;
+        extern "c" fn read(fd: c_int, b: [*]u8, n: usize) isize;
+        extern "c" fn close(fd: c_int) c_int;
+    };
+    const fd = c.open(pz, 0);
+    if (fd < 0) return null;
+    defer _ = c.close(fd);
+    var text: [32]u8 = undefined;
+    const got = c.read(fd, &text, text.len);
+    if (got <= 0) return null;
+    const end: usize = @intCast(got);
+    if (text[end - 1] != '\n') return null;
+    return std.fmt.parseInt(c_int, text[0 .. end - 1], 10) catch null;
+}
+
+fn writeHelperScript(script_path: []const u8, body: []const u8) !void {
+    try writeTestBytes(script_path, body);
+    try support.sh("chmod +x '{s}'", .{script_path});
+}
+
+const test_wait = struct {
+    extern "c" fn waitpid(pid: c_int, status: *c_int, options: c_int) c_int;
+};
+
+test "rebuild: runInProcess writes an index that loads" {
+    const gpa = std.testing.allocator;
+    const tmp = try support.TempDir.create("/tmp/zigder-rip");
+    defer tmp.cleanup();
+    const root = tmp.path();
+    try support.sh("mkdir -p '{s}/tree' && printf '1' > '{s}/tree/a.txt' && printf '2' > '{s}/tree/b.txt'", .{ root, root, root });
+
+    var tree_buf: [128]u8 = undefined;
+    const tree = try std.fmt.bufPrint(&tree_buf, "{s}/tree", .{root});
+    var idx_buf: [128]u8 = undefined;
+    const idx_path = try std.fmt.bufPrint(&idx_buf, "{s}/run.zidx", .{root});
+    try rebuild.runInProcess(gpa, tree, root, idx_path, null);
+
+    var idx = try index_read.Index.load(idx_path);
+    defer idx.deinit();
+    try std.testing.expect(idx.n >= 3);
+}
+
+test "rebuild: spawnAndWait reports the child's exit status" {
+    try rebuild.spawnAndWait(&.{"/usr/bin/true"}, null);
+    try std.testing.expectError(error.ChildFailed, rebuild.spawnAndWait(&.{"/usr/bin/false"}, null));
+    try std.testing.expectError(error.SpawnFailed, rebuild.spawnAndWait(&.{"/nonexistent/zigder-x"}, null));
+}
+
+test "rebuild: spawnAndWait stops the child when cancel is set" {
+    var cancel: std.atomic.Value(bool) = .init(true);
+    const started = measure.nanos();
+    try std.testing.expectError(error.Canceled, rebuild.spawnAndWait(&.{ "/bin/sleep", "30" }, &cancel));
+    try std.testing.expect(measure.nanos() - started < 2 * std.time.ns_per_s);
+}
+
+test "rebuild: a forced rescan runs the helper and attaches the index it wrote" {
+    const gpa = std.testing.allocator;
+    const tmp = try support.TempDir.create("/tmp/zigder-helper");
+    defer tmp.cleanup();
+    const root = tmp.path();
+    try support.sh("mkdir -p '{s}/tree' && printf '1' > '{s}/tree/a.txt'", .{ root, root });
+
+    var tree_buf: [128]u8 = undefined;
+    const tree = try std.fmt.bufPrint(&tree_buf, "{s}/tree", .{root});
+    var live_buf: [128]u8 = undefined;
+    const live_idx = try std.fmt.bufPrint(&live_buf, "{s}/live.zidx", .{root});
+    try support.buildRootedIndex(gpa, tree, live_idx, 10);
+    try support.sh("printf '2' > '{s}/tree/b.txt' && printf '3' > '{s}/tree/c.txt'", .{ root, root });
+    var next_buf: [128]u8 = undefined;
+    const next_idx = try std.fmt.bufPrint(&next_buf, "{s}/next.zidx", .{root});
+    try support.buildRootedIndex(gpa, tree, next_idx, 20);
+    var next = try index_read.Index.load(next_idx);
+    const next_n: u64 = next.n;
+    next.deinit();
+
+    var script_buf: [128]u8 = undefined;
+    const script = try std.fmt.bufPrint(&script_buf, "{s}/helper.sh", .{root});
+    var body_buf: [512]u8 = undefined;
+    const body = try std.fmt.bufPrint(&body_buf, "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{s}/helper.args'\n/bin/cp '{s}' \"$3\"\n", .{ root, next_idx });
+    try writeHelperScript(script, body);
+
+    var eng = engine_mod.Engine.init(gpa);
+    defer eng.deinit();
+    eng.helper_exe = script;
+    try eng.startAsync(live_idx, null, tree, root, false);
+    eng.waitIdle();
+    try std.testing.expect(eng.status().entry_count < next_n);
+    try std.testing.expect(!support.existsAt("{s}/helper.args", .{root}));
+
+    eng.processEventsBatch(&.{.{ .path = tree, .flags = fsevents.USER_DROPPED, .id = 30 }}, &.{});
+    eng.waitIdle();
+    try std.testing.expect(support.existsAt("{s}/helper.args", .{root}));
+    try support.sh("grep -qx -- '--index-build' '{s}/helper.args' && grep -qxF '{s}' '{s}/helper.args'", .{ root, live_idx, root });
+    try std.testing.expectEqual(next_n, eng.status().entry_count);
+}
+
+test "rebuild: stop during a helper run kills and reaps the helper" {
+    const gpa = std.testing.allocator;
+    const tmp = try support.TempDir.create("/tmp/zigder-hstop");
+    defer tmp.cleanup();
+    const root = tmp.path();
+
+    var script_buf: [128]u8 = undefined;
+    const script = try std.fmt.bufPrint(&script_buf, "{s}/helper.sh", .{root});
+    var body_buf: [256]u8 = undefined;
+    const body = try std.fmt.bufPrint(&body_buf, "#!/bin/sh\necho $$ > '{s}/helper.pid'\nexec /bin/sleep 30\n", .{root});
+    try writeHelperScript(script, body);
+    var pid_buf: [128]u8 = undefined;
+    const pid_path = try std.fmt.bufPrint(&pid_buf, "{s}/helper.pid", .{root});
+    var idx_buf: [128]u8 = undefined;
+    const idx_path = try std.fmt.bufPrint(&idx_buf, "{s}/missing.zidx", .{root});
+
+    var eng = engine_mod.Engine.init(gpa);
+    defer eng.deinit();
+    eng.helper_exe = script;
+    try eng.startAsync(idx_path, null, root, root, false);
+    var pid: ?c_int = null;
+    for (0..100) |_| {
+        pid = readTestPid(pid_path);
+        if (pid != null) break;
+        _ = usleep(50_000);
+    }
+    const child = pid orelse return error.HelperNotStarted;
+
+    const started = measure.nanos();
+    eng.stop();
+    try std.testing.expect(measure.nanos() - started < 2 * std.time.ns_per_s);
+    try std.testing.expect(!eng.status().indexing);
+    var status: c_int = 0;
+    try std.testing.expectEqual(@as(c_int, -1), test_wait.waitpid(child, &status, 1));
 }

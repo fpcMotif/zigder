@@ -346,7 +346,18 @@ fn parseSize(s: []const u8) ?u64 {
         1e12
     else
         return null;
-    return @intFromFloat(n * mult);
+    return rangeValue(n * mult);
+}
+
+const range_value_limit: f64 = 18446744073709551616.0;
+
+fn rangeValue(value: f64) ?u64 {
+    if (!std.math.isFinite(value)) return null;
+    if (value < 0) return null;
+    if (value >= range_value_limit) return null;
+    std.debug.assert(value >= 0);
+    std.debug.assert(value < range_value_limit);
+    return @intFromFloat(value);
 }
 
 fn parseAge(s: []const u8) ?u64 {
@@ -371,5 +382,5 @@ fn parseAge(s: []const u8) ?u64 {
         31536000.0
     else
         return null;
-    return @intFromFloat(n * mult);
+    return rangeValue(n * mult);
 }

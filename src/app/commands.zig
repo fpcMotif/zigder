@@ -233,7 +233,7 @@ pub fn dispatch(s: *AppState, cmd: Command) bool {
     switch (cmd) {
         .action => |id| switch (id) {
             .new_tab => s.newTab(),
-            .open_new_folder => _ = s.overlay.openNewFolder(),
+            .open_new_folder => if (s.overlay.openNewFolder()) s.rename.cancel(),
             .open_selected => if (s.search.active()) s.openSearchHit(s.search.cursor) else s.activateRow(s.tab().cursor),
             .duplicate => app_ops.duplicateSelected(s),
             .begin_rename => app_ops.beginRename(s),

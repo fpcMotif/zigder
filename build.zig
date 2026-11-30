@@ -46,6 +46,7 @@ fn createAppModule(
     if (target.result.os.tag == .macos) {
         mod.linkFramework("CoreServices", .{});
         mod.linkFramework("CoreGraphics", .{});
+        mod.linkFramework("ImageIO", .{});
     }
     return mod;
 }
