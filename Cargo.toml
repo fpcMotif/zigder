@@ -10,13 +10,10 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-zigder-index = { path = "crates/zigder-index" }
-zigder-fs = { path = "crates/zigder-fs" }
+fsearch = { path = "crates/fsearch" }
+finder-fs = { path = "crates/finder-fs" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
-libc = "0.2"
-memmap2 = "0.9"
-proptest = "1"
-tempfile = "3"
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
 
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }

@@ -7,8 +7,10 @@ publish.workspace = true
 
 [dependencies]
 rune = { workspace = true }
-zigder-index = { workspace = true }
-zigder-fs = { workspace = true }
+rune-kit = { workspace = true }
+fsearch = { workspace = true }
+finder-fs = { workspace = true }
+libc = "0.2"
 
 [lints]
 workspace = true
