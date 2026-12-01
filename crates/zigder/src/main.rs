@@ -1,5 +1,7 @@
 mod engine;
 mod folder;
+mod look;
+mod panels;
 mod state;
 mod view;
 mod work;
@@ -10,6 +12,26 @@ mod tests;
 use rune::{AppSpec, Chrome, Key, KeyEvent, Tx};
 
 use crate::state::State;
+
+fn on_key_capture(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.renaming.is_some() || tx.text_focused() {
+        return false;
+    }
+    let space = matches!(&ev.key, Key::Text(t) if t == " ") && !ev.mods.cmd;
+    if space || ev.is_command('y') {
+        s.toggle_look();
+        return true;
+    }
+    if ev.key == Key::Escape && s.looking.is_some() {
+        s.close_look();
+        return true;
+    }
+    if ev.is_command('i') {
+        s.toggle_inspector();
+        return true;
+    }
+    false
+}
 
 fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.renaming.is_some() {
@@ -86,7 +108,7 @@ fn main() {
         ..AppSpec::new("zigder", (1100.0, 680.0), State::new, view::view)
     };
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 18.0)), drag_regions: true };
-    let app = rune::App::new(spec).chrome(chrome);
+    let app = rune::App::new(spec).chrome(chrome).on_key_capture(on_key_capture);
     let handle = app.handle();
     app.on_ready(move |_| handle.update(|s: &mut State, _| s.ready())).run();
 }

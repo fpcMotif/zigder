@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use rune::{Env, Runtime};
 
+use crate::look::Body;
 use crate::state::{self, State};
 use crate::view;
 
@@ -103,6 +104,57 @@ fn rename_selects_the_stem_and_renames_on_commit() {
     assert!(!dir.join("a.txt").exists());
     rt.update(|s, _| s.undo());
     settle(&mut rt, |s| dir.join("a.txt").exists() && idle(s));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn quick_look_shows_text_then_follows_the_selection_to_a_folder() {
+    let dir = scratch("look");
+    fs::write(dir.join("dest/inner.txt"), "x").unwrap();
+    let mut rt = runtime(&dir);
+    select(&mut rt, "a.txt");
+    rt.update(|s, _| s.toggle_look());
+    settle(&mut rt, |s| s.looked.is_some());
+    match rt.state.looked.as_ref().map(|l| &l.body) {
+        Some(Body::Text { text, cut: false }) => assert_eq!(text, "alpha"),
+        _ => panic!("a.txt previews as its text"),
+    }
+    select(&mut rt, "dest");
+    rt.update(|s, _| s.follow());
+    settle(&mut rt, |s| s.looked.as_ref().is_some_and(|l| l.path.ends_with("dest")));
+    assert!(matches!(rt.state.looked.as_ref().map(|l| &l.body), Some(Body::Folder { items: 1 })));
+    rt.update(|s, _| s.toggle_look());
+    assert!(rt.state.looking.is_none() && rt.state.looked.is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn quick_look_marks_text_past_64_kb_as_cut() {
+    let dir = scratch("cut");
+    fs::write(dir.join("big.txt"), "z".repeat(70_000)).unwrap();
+    let mut rt = runtime(&dir);
+    select(&mut rt, "big.txt");
+    rt.update(|s, _| s.toggle_look());
+    settle(&mut rt, |s| s.looked.is_some());
+    match rt.state.looked.as_ref().map(|l| &l.body) {
+        Some(Body::Text { text, cut: true }) => assert_eq!(text.len(), 64 * 1024),
+        _ => panic!("big.txt previews as cut text"),
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn inspector_reports_a_folders_deep_size() {
+    let dir = scratch("inspect");
+    fs::write(dir.join("dest/inner.txt"), "x".repeat(5000)).unwrap();
+    let mut rt = runtime(&dir);
+    select(&mut rt, "dest");
+    rt.update(|s, _| s.toggle_inspector());
+    settle(&mut rt, |s| s.details.is_some());
+    let d = rt.state.details.as_ref().unwrap();
+    assert_eq!(d.path, dir.join("dest"));
+    assert!(d.size.is_some_and(|n| n >= 5000), "deep size counts the folder's contents");
+    assert_eq!(d.kind.as_deref(), Some("Folder"));
     fs::remove_dir_all(dir).unwrap();
 }
 

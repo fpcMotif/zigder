@@ -3,12 +3,13 @@ use std::time::Duration;
 
 use finder_fs::sidebar::Listed;
 use finder_fs::ops::Op;
-use rune::{ClipboardContent, Latest, PointerPress, TextEdit, Tx, Waker};
+use rune::{ClipboardContent, Image, ImageCache, Latest, PointerPress, TextEdit, Tx, Waker};
 use rune_kit::shell::PaneState;
 use rune_kit::{SortDir, TableState};
 
 use crate::engine;
 use crate::folder::{self, Column, Folder, Row};
+use crate::look::{self, Details, Loaded};
 use crate::work::{Finished, Work};
 
 pub const SEARCH_LIMIT: usize = 2000;
@@ -74,6 +75,15 @@ pub struct State {
     pub reselect: Vec<String>,
     pub renaming: Option<PathBuf>,
     pub new_name: TextEdit,
+    pub images: Option<ImageCache>,
+    pub looking: Option<PathBuf>,
+    pub look_image: Option<Image>,
+    pub looked: Option<Loaded>,
+    pub looks: Latest<Loaded>,
+    pub inspector: bool,
+    pub info_for: Vec<PathBuf>,
+    pub details: Option<Details>,
+    pub infos: Latest<Details>,
 }
 
 impl State {
@@ -116,6 +126,15 @@ impl State {
             reselect: Vec::new(),
             renaming: None,
             new_name: TextEdit::new(""),
+            images: None,
+            looking: None,
+            look_image: None,
+            looked: None,
+            looks: Latest::default(),
+            inspector: false,
+            info_for: Vec::new(),
+            details: None,
+            infos: Latest::default(),
         };
         s.request(home, Move::Reload);
         s
@@ -124,7 +143,76 @@ impl State {
     pub fn wire(&mut self, waker: Waker) {
         self.arrivals.set_waker(waker.clone());
         self.found.set_waker(waker.clone());
+        self.looks.set_waker(waker.clone());
+        self.infos.set_waker(waker.clone());
+        self.images = Some(ImageCache::new(waker.clone()));
         self.work.set_waker(waker);
+    }
+
+    pub fn subject(&self) -> Option<PathBuf> {
+        let cursor = match &self.search {
+            Search::Shown(hits) => self.hits_table.cursor().and_then(|id| hits.iter().find(|h| h.id == id)).map(|h| h.path.clone()),
+            _ => self.table.cursor().filter(|id| self.table.is_selected(id)).map(|id| self.path.join(id)),
+        };
+        cursor.or_else(|| self.selected_paths().into_iter().next())
+    }
+
+    pub fn toggle_look(&mut self) {
+        if self.looking.is_some() {
+            self.close_look();
+        } else if let Some(path) = self.subject() {
+            self.show_look(path);
+        }
+    }
+
+    pub fn close_look(&mut self) {
+        self.looks.cancel();
+        self.looking = None;
+        self.looked = None;
+        self.look_image = None;
+    }
+
+    fn show_look(&mut self, path: PathBuf) {
+        if self.looking.as_ref() == Some(&path) {
+            return;
+        }
+        self.look_image = look::is_image(&path).then(|| self.images.as_ref().map(|c| c.file(&path, 1024.0, 2.0))).flatten();
+        self.looked = None;
+        self.looking = Some(path.clone());
+        self.looks.request(path, look::load);
+    }
+
+    pub fn toggle_inspector(&mut self) {
+        self.inspector = !self.inspector;
+        self.info_for.clear();
+        self.details = None;
+        self.follow();
+    }
+
+    pub fn follow(&mut self) {
+        if self.looking.is_some()
+            && let Some(path) = self.subject()
+        {
+            self.show_look(path);
+        }
+        if !self.inspector {
+            return;
+        }
+        let mut paths = self.selected_paths();
+        if paths.is_empty() {
+            paths.push(self.path.clone());
+        }
+        if paths == self.info_for {
+            return;
+        }
+        self.info_for = paths;
+        self.details = None;
+        if let [one] = self.info_for.as_slice() {
+            let deep = one.is_dir();
+            self.infos.request(one.clone(), move |p| look::details(p, deep));
+        } else {
+            self.infos.cancel();
+        }
     }
 
     pub fn ready(&mut self) {
@@ -222,6 +310,7 @@ impl State {
             tx.scroll_to_instant("files", 0.0, 0.0);
         }
         tx.set_title(display_name(&self.path));
+        self.follow();
     }
 
     pub fn sort_by(&mut self, column: &str, dir: SortDir) {
@@ -288,6 +377,7 @@ impl State {
                 }
                 self.search = Search::Shown(hits);
                 tx.scroll_to_instant("hits", 0.0, 0.0);
+                self.follow();
             }
             Found::Indexing => {
                 self.search = Search::Indexing { retry_at: clock + INDEXING_RETRY };
@@ -471,6 +561,18 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     }
     while let Some(done) = s.work.take() {
         s.finish(done);
+        changed = true;
+    }
+    if let Some(loaded) = s.looks.take() {
+        if s.looking.as_ref() == Some(&loaded.path) {
+            s.looked = Some(loaded);
+        }
+        changed = true;
+    }
+    if let Some(details) = s.infos.take() {
+        if s.info_for.first() == Some(&details.path) {
+            s.details = Some(details);
+        }
         changed = true;
     }
     if let Search::Indexing { retry_at } = s.search

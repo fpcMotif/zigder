@@ -9,6 +9,7 @@ use rune_kit::{
 };
 
 use crate::folder::{Column, format_size};
+use crate::panels::{self, count};
 use crate::state::{Search, State, display_name};
 
 static BACK: Icon = Icon {
@@ -39,6 +40,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         main = main.child(path_bar(s, &k));
     }
     let main = main.child(status(s, &k));
+    let mut main = row().key("with-inspector").w_full().h_full().min_h(0.0).child(main.grow(1.0).min_w(0.0));
+    if s.inspector {
+        main = main.child(panels::inspector(s, &k));
+    }
+    panels::quick_look(s, &k, &mut layer);
     let page = SplitView::new(main)
         .sidebar(&s.sidebar, |s: &mut State| &mut s.sidebar, sidebar(s, &k))
         .toolbar(toolbar(s, &k))
@@ -204,6 +210,7 @@ fn files(s: &State, k: &Kit) -> El {
         })
         .on_sort(|s: &mut State, column, dir, _| s.sort_by(column, dir))
         .on_open(|s: &mut State, _, tx| s.begin_rename(tx))
+        .on_select(|s: &mut State, _, _| s.follow())
         .row(|s: &State, i, r| {
             let id = s.rows[i].entry.name.clone();
             let open = id.clone();
@@ -247,6 +254,7 @@ fn results(s: &State, k: &Kit) -> El {
         }
     })
     .on_open(|s: &mut State, _, tx| s.begin_rename(tx))
+    .on_select(|s: &mut State, _, _| s.follow())
     .row(|s: &State, i, r| {
         let Search::Shown(h) = &s.search else { return r };
         let id = h[i].id.clone();
@@ -280,8 +288,4 @@ fn status(s: &State, k: &Kit) -> El {
         (None, _) => String::new(),
     };
     row().key("status").w_full().h(24.0).px(12.0).center().child(text(line).font(k.ty.text_small).color(k.c.text_muted))
-}
-
-fn count(n: usize) -> String {
-    if n == 1 { "1 item".to_owned() } else { format!("{n} items") }
 }
