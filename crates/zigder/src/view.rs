@@ -4,7 +4,9 @@ use std::path::PathBuf;
 use finder_fs::sidebar::Listed;
 use rune::{Align, Cx, El, Icon, Tx, col, row, text};
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SplitView, Toolbar};
-use rune_kit::{Cell, IconButton, IconButtonVariant, Kit, MenuItem, Table, TableColumn, TextInput, context_menu, glyphs};
+use rune_kit::{
+    Button, ButtonVariant, Cell, Dialog, IconButton, IconButtonVariant, Kit, MenuItem, Table, TableColumn, TextInput, context_menu, glyphs,
+};
 
 use crate::folder::{Column, format_size};
 use crate::state::{Search, State, display_name};
@@ -31,6 +33,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let searching = !matches!(s.search, Search::Off);
     let body = if searching { results(s, &k) } else { files(s, &k) };
     let body = menu(s, &k, body, &mut layer);
+    rename_dialog(s, &k, &mut layer);
     let mut main = col().key("main").w_full().h_full().min_h(0.0).child(body);
     if !searching {
         main = main.child(path_bar(s, &k));
@@ -52,12 +55,43 @@ fn menu(s: &State, k: &Kit, body: El, layer: &mut Vec<El>) -> El {
         .item(MenuItem::new("Show in Finder").disabled(!any).on_select_tx(|s: &mut State, tx: &mut Tx| s.reveal(tx)))
         .separator()
         .item(MenuItem::new("Move to Trash").shortcut("⌘⌫").disabled(!any).on_select(|s: &mut State| s.trash()))
+        .separator()
+        .item(MenuItem::new("Rename…").shortcut("↩").disabled(s.selected_paths().len() != 1).on_select_tx(|s: &mut State, tx: &mut Tx| s.begin_rename(tx)))
         .item(MenuItem::new("Duplicate").shortcut("⌘D").disabled(!any).on_select(|s: &mut State| s.duplicate()))
+        .separator()
+        .item(MenuItem::new("Copy").shortcut("⌘C").disabled(!any).on_select_tx(|s: &mut State, tx: &mut Tx| s.copy_files(tx)))
         .item(MenuItem::new("Copy Path").shortcut("⌥⌘C").disabled(!any).on_select_tx(|s: &mut State, tx: &mut Tx| s.copy_paths(tx)));
     if browsing {
-        m = m.separator().item(MenuItem::new("New Folder").shortcut("⇧⌘N").on_select(|s: &mut State| s.new_folder()));
+        m = m
+            .item(MenuItem::new("Paste").shortcut("⌘V").on_select_tx(|s: &mut State, tx: &mut Tx| s.paste(false, tx)))
+            .item(MenuItem::new("Move Here").shortcut("⌥⌘V").on_select_tx(|s: &mut State, tx: &mut Tx| s.paste(true, tx)))
+            .separator()
+            .item(MenuItem::new("New Folder").shortcut("⇧⌘N").on_select(|s: &mut State| s.new_folder()));
     }
     m.on_close(|s: &mut State| s.menu = None).build(k, layer).w_full().grow(1.0).min_h(0.0)
+}
+
+fn rename_dialog(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    let Some(path) = &s.renaming else { return };
+    let field = TextInput::new(&s.new_name)
+        .label("Name")
+        .on_edit(|s: &mut State| &mut s.new_name)
+        .on_submit(|s: &mut State, _| s.commit_rename())
+        .build(k)
+        .key("rename");
+    let actions = row()
+        .w_full()
+        .gap(8.0)
+        .justify_end()
+        .child(Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s: &mut State| s.renaming = None).build(k).key("rename-cancel"))
+        .child(Button::new("Rename").on_press(|s: &mut State| s.commit_rename()).build(k).key("rename-ok"));
+    Dialog::new("rename-dialog", format!("Rename “{}”", display_name(path)))
+        .width(380.0)
+        .fit()
+        .open(true)
+        .on_close(|s: &mut State| s.renaming = None)
+        .child(col().w_full().padding(16.0).gap(12.0).child(field).child(actions))
+        .build(k, layer);
 }
 
 fn path_bar(s: &State, k: &Kit) -> El {
@@ -169,13 +203,11 @@ fn files(s: &State, k: &Kit) -> El {
             }
         })
         .on_sort(|s: &mut State, column, dir, _| s.sort_by(column, dir))
-        .on_open(|s: &mut State, id, tx| {
-            let id = id.to_owned();
-            s.open(&id, tx)
-        })
+        .on_open(|s: &mut State, _, tx| s.begin_rename(tx))
         .row(|s: &State, i, r| {
             let id = s.rows[i].entry.name.clone();
-            r.on_secondary_press(move |s: &mut State, p, _| {
+            let open = id.clone();
+            r.on_double_press_tx(move |s: &mut State, tx: &mut Tx| s.open(&open, tx)).on_secondary_press(move |s: &mut State, p, _| {
                 if !s.table.is_selected(&id) {
                     s.table.select(id.clone());
                 }
@@ -214,14 +246,12 @@ fn results(s: &State, k: &Kit) -> El {
             _ => Cell::text(h[i].dir.as_str()).muted(),
         }
     })
-    .on_open(|s: &mut State, id, tx| {
-        let id = id.to_owned();
-        s.open_hit(&id, tx)
-    })
+    .on_open(|s: &mut State, _, tx| s.begin_rename(tx))
     .row(|s: &State, i, r| {
         let Search::Shown(h) = &s.search else { return r };
         let id = h[i].id.clone();
-        r.on_secondary_press(move |s: &mut State, p, _| {
+        let open = id.clone();
+        r.on_double_press_tx(move |s: &mut State, tx: &mut Tx| s.open_hit(&open, tx)).on_secondary_press(move |s: &mut State, p, _| {
             if !s.hits_table.is_selected(&id) {
                 s.hits_table.select(id.clone());
             }

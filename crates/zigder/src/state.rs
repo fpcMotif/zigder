@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use finder_fs::sidebar::Listed;
 use finder_fs::ops::Op;
-use rune::{Latest, PointerPress, TextEdit, Tx, Waker};
+use rune::{ClipboardContent, Latest, PointerPress, TextEdit, Tx, Waker};
 use rune_kit::shell::PaneState;
 use rune_kit::{SortDir, TableState};
 
@@ -72,16 +72,22 @@ pub struct State {
     pub undo: Vec<Op>,
     pub work: Work,
     pub reselect: Vec<String>,
+    pub renaming: Option<PathBuf>,
+    pub new_name: TextEdit,
 }
 
 impl State {
     pub fn new() -> State {
-        let home = std::env::args_os()
+        let start = std::env::args_os()
             .nth(1)
             .map(PathBuf::from)
             .filter(|p| !p.as_os_str().as_encoded_bytes().starts_with(b"-") && p.is_dir())
             .and_then(|p| p.canonicalize().ok())
             .unwrap_or_else(engine::home);
+        State::at(start)
+    }
+
+    pub fn at(home: PathBuf) -> State {
         let mut table = TableState::new().key("files").multi_select(true);
         table.set_sort(Column::Name.id(), SortDir::Ascending);
         let mut s = State {
@@ -108,6 +114,8 @@ impl State {
             undo: Vec::new(),
             work: Work::default(),
             reselect: Vec::new(),
+            renaming: None,
+            new_name: TextEdit::new(""),
         };
         s.request(home, Move::Reload);
         s
@@ -359,6 +367,58 @@ impl State {
                 }
             }
         }
+    }
+
+    pub fn begin_rename(&mut self, tx: &mut Tx) {
+        self.menu = None;
+        let paths = self.selected_paths();
+        let [path] = paths.as_slice() else { return };
+        let name = display_name(path);
+        let folder = path.is_dir() && !finder_fs::kind::is_package_name(&name);
+        let stem = if folder { name.len() } else { name.rfind('.').filter(|&i| i > 0).unwrap_or(name.len()) };
+        self.new_name = TextEdit::new(name);
+        self.new_name.set_selection(0, stem);
+        self.renaming = Some(path.clone());
+        tx.focus("rename", true);
+    }
+
+    pub fn commit_rename(&mut self) {
+        let Some(path) = self.renaming.take() else { return };
+        let name = self.new_name.text.trim().to_owned();
+        if name.is_empty() || path.file_name().is_some_and(|n| n.to_string_lossy() == name) {
+            return;
+        }
+        match finder_fs::ops::check_name(&name) {
+            Ok(()) => self.act(Op::Rename { path, name }, false),
+            Err(e) => self.notice = Some(format!("“{name}” can’t be used: {e}")),
+        }
+    }
+
+    pub fn copy_files(&mut self, tx: &mut Tx) {
+        self.menu = None;
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            return;
+        }
+        let names: Vec<String> = paths.iter().map(|p| display_name(p)).collect();
+        tx.copy_rich(ClipboardContent::new(names.join("\n")).with_files(paths));
+    }
+
+    pub fn paste(&mut self, moving: bool, tx: &mut Tx) {
+        self.menu = None;
+        if matches!(self.search, Search::Off) {
+            tx.read_clipboard(move |s: &mut State, content, _| s.paste_files(content.files().to_vec(), moving));
+        }
+    }
+
+    fn paste_files(&mut self, items: Vec<PathBuf>, moving: bool) {
+        if items.is_empty() {
+            self.notice = Some("There are no files to paste".to_owned());
+            return;
+        }
+        let into = self.path.clone();
+        let op = if moving { Op::Move { items, into } } else { Op::Copy { items, into } };
+        self.act(op, false);
     }
 
     pub fn finish(&mut self, done: Finished) {

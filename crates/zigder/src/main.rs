@@ -4,12 +4,30 @@ mod state;
 mod view;
 mod work;
 
+#[cfg(test)]
+mod tests;
+
 use rune::{AppSpec, Chrome, Key, KeyEvent, Tx};
 
 use crate::state::State;
 
 fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.renaming.is_some() {
+        return false;
+    }
     if tx.focused() != Some("search") {
+        if ev.key == Key::Enter && !ev.mods.cmd {
+            s.begin_rename(tx);
+            return true;
+        }
+        if ev.is_command('c') && !ev.mods.alt {
+            s.copy_files(tx);
+            return true;
+        }
+        if ev.is_command('v') {
+            s.paste(ev.mods.alt, tx);
+            return true;
+        }
         if ev.key == Key::Backspace && ev.mods.cmd {
             s.trash();
             return true;
