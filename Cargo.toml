@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/zigder"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+zigder-index = { path = "crates/zigder-index" }
+zigder-fs = { path = "crates/zigder-fs" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
+libc = "0.2"
+memmap2 = "0.9"
+proptest = "1"
+tempfile = "3"
+
+[patch.crates-io]
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "fbbf715b559fdd95acc034b2d71f90547922d6f3" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+await_holding_lock = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 2
+
+[profile.test]
+opt-level = 2
+
+[profile.release]
+codegen-units = 16
+incremental = true
+
+[profile.perf]
+inherits = "release"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+incremental = false
+debug = false
+panic = "abort"

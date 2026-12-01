@@ -1,0 +1,14 @@
+[package]
+name = "zigder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rune = { workspace = true }
+zigder-index = { workspace = true }
+zigder-fs = { workspace = true }
+
+[lints]
+workspace = true
