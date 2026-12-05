@@ -8,4 +8,6 @@
 zig-out/
 zig-pkg/
 codedb.snapshot
+adr/
+plans/
 

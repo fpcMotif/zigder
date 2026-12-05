@@ -4,7 +4,7 @@ const ui_dir = "src/ui";
 const ui_flush_file = "src/ui/view.zig";
 const ui_tests_file = "src/tests/ui.zig";
 const ui_tests_state_reads = [_][]const u8{ "currentPath", "deinit", "tab" };
-const doc_files = [_][]const u8{ "AGENTS.md", "README.md", "plans/README.md" };
+const doc_files = [_][]const u8{ "AGENTS.md", "README.md" };
 const comment_roots = [_][]const u8{ "src", "tools" };
 const comment_lines_max = 3;
 
