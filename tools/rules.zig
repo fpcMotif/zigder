@@ -56,7 +56,7 @@ pub fn main(init: std.process.Init) !void {
         var root_dir = try cwd.openDir(io, root, .{ .iterate = true });
         defer root_dir.close(io);
         var walker = try root_dir.walk(gpa);
-        defer walker.deinit();
+        defer walker.deinit(io);
         while (try walker.next(io)) |entry| {
             if (entry.kind != .file or !std.mem.endsWith(u8, entry.path, ".zig")) continue;
             const path = try std.fs.path.join(gpa, &.{ root, entry.path });
@@ -156,7 +156,7 @@ fn parseRef(span: []const u8) ?Ref {
     var line: usize = 0;
     const rest = span[path.len..];
     if (rest.len > 1 and rest[0] == ':') {
-        const digits_end = std.mem.indexOfNone(u8, rest[1..], "0123456789") orelse rest.len - 1;
+        const digits_end = std.mem.indexOfNone(u8, rest[1..], "0123456789") orelse (rest.len - 1);
         line = std.fmt.parseInt(usize, rest[1 .. 1 + digits_end], 10) catch 0;
     } else if (rest.len != 0) return null;
     return .{ .path = path, .line = line };

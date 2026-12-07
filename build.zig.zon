@@ -2,11 +2,11 @@
     .name = .zigder,
     .version = "0.1.0",
     .fingerprint = 0xc0f7b98c3eee792c,
-    .minimum_zig_version = "0.17.0",
+    .minimum_zig_version = "0.18.0-dev.1385+f20d3fbca",
     .dependencies = .{
         .nanoui = .{
-            .url = "git+https://github.com/justrach/nanoui#cfe60007e2ace7dc3f2a114d00a938d1cbdd1d26",
-            .hash = "nanoui-0.14.9-we0KMW4DYgADBHlTy09LSLJPPzx4IvUTqtlyZhWZSsFs",
+            .url = "git+https://github.com/fpcMotif/nanoui#329a595b83b2d9a2951c5706b57c8f891447c985",
+            .hash = "nanoui-0.14.13-we0KMd8WaQAauhCxb-UqOJQdF65_SJQVoHPUjGgK4gE6",
         },
     },
     .paths = .{

@@ -70,7 +70,7 @@ fn drawFrame(t: *ui.Tester, target: anytype) void {
 
 fn restedFootprintMb(t: *ui.Tester) f64 {
     t.text.images.trimDecoded();
-    gpu_rest.restRenderer(&t.renderer);
+    gpu_rest.restRenderer(t.renderer);
     measure.releaseHeap();
     var prev = measure.footprint();
     var stable: usize = 0;
@@ -222,7 +222,7 @@ pub fn main() !void {
     var tester: ui.Tester = undefined;
     try tester.init(gpa, .init(&state, view_mod.view), .{ .width = 1220, .height = 780, .scale = 2 });
     defer tester.deinit();
-    gpu_rest.tuneImages(&tester.text.images, &tester.renderer);
+    gpu_rest.tuneImages(&tester.text.images, tester.renderer);
 
     tester.settle(1.0);
     {

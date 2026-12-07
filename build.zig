@@ -2,8 +2,8 @@ const std = @import("std");
 const builtin = @import("builtin");
 
 comptime {
-    if (builtin.zig_version.major != 0 or builtin.zig_version.minor != 17) {
-        @compileError("zigder requires Zig 0.17.x via `mise exec -- zig build`.");
+    if (builtin.zig_version.major != 0 or builtin.zig_version.minor != 18) {
+        @compileError("zigder requires Zig 0.18.x.");
     }
 }
 
