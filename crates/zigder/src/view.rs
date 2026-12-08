@@ -5,12 +5,14 @@ use finder_fs::sidebar::Listed;
 use rune::{Align, Cx, El, Icon, Tx, col, row, text};
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SplitView, Toolbar};
 use rune_kit::{
-    Button, ButtonVariant, Cell, Dialog, IconButton, IconButtonVariant, Kit, MenuItem, Table, TableColumn, TextInput, context_menu, glyphs,
+    Button, ButtonVariant, Cell, Dialog, IconButton, IconButtonVariant, Kit, MenuItem, SegmentedControl, Table, TableColumn, TextInput, context_menu,
+    glyphs,
 };
 
 use crate::folder::{Column, format_size};
+use crate::modes;
 use crate::panels::{self, count};
-use crate::state::{Search, State, display_name};
+use crate::state::{Search, State, ViewMode, display_name};
 
 static BACK: Icon = Icon {
     name: "zigder-back",
@@ -32,10 +34,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = Kit::neutral(cx.system_dark());
     let mut layer = Vec::new();
     let searching = !matches!(s.search, Search::Off);
-    let body = if searching { results(s, &k) } else { files(s, &k) };
+    let body = if searching { results(s, &k) } else { browser(s, &k) };
     let body = menu(s, &k, body, &mut layer);
     rename_dialog(s, &k, &mut layer);
-    let mut main = col().key("main").w_full().h_full().min_h(0.0).child(body);
+    let mut main = col().key("main").w_full().h_full().min_h(0.0).on_layout(|s: &mut State, r: [f32; 4]| s.width = r[2]).child(body);
     if !searching {
         main = main.child(path_bar(s, &k));
     }
@@ -151,7 +153,14 @@ fn toolbar(s: &State, k: &Kit) -> Toolbar {
         .on_change(|s: &mut State, _| s.query_changed())
         .build(k)
         .key("search");
-    Toolbar::new().leading(nav).trailing(search)
+    let labels: Vec<&str> = ViewMode::ALL.iter().map(|m| m.label()).collect();
+    let modes = SegmentedControl::new(&labels, ViewMode::ALL.iter().position(|&m| m == s.mode))
+        .label("View")
+        .fit()
+        .on_pick(|s: &mut State, i, _| s.set_mode(ViewMode::ALL[i]))
+        .build(k)
+        .key("view-mode");
+    Toolbar::new().leading(nav).trailing(row().gap(8.0).center_y().child(modes).child(search))
 }
 
 fn place_row(place: &Listed, s: &State, k: &Kit, key: String) -> Option<El> {
@@ -187,10 +196,19 @@ fn columns(table: Table<State>) -> Table<State> {
         .column(TableColumn::new(Column::Kind.id(), "Kind").flex(1.0).min(90.0).max(280.0).sortable())
 }
 
-fn files(s: &State, k: &Kit) -> El {
-    if s.loaded && s.rows.is_empty() {
+fn browser(s: &State, k: &Kit) -> El {
+    if s.loaded && s.rows.is_empty() && s.mode != ViewMode::Column {
         return empty("Empty Folder", k);
     }
+    match s.mode {
+        ViewMode::List => files(s, k),
+        ViewMode::Icon => modes::icons(s, k),
+        ViewMode::Column => modes::columns(s, k),
+        ViewMode::Gallery => modes::gallery(s, k),
+    }
+}
+
+fn files(s: &State, k: &Kit) -> El {
     let table = Table::new(
         |s: &State| &s.table,
         |s: &mut State| &mut s.table,

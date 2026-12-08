@@ -1,6 +1,7 @@
 mod engine;
 mod folder;
 mod look;
+mod modes;
 mod panels;
 mod state;
 mod view;
@@ -11,7 +12,7 @@ mod tests;
 
 use rune::{AppSpec, Chrome, Key, KeyEvent, Tx};
 
-use crate::state::State;
+use crate::state::{State, ViewMode};
 
 fn on_key_capture(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.renaming.is_some() || tx.text_focused() {
@@ -74,6 +75,13 @@ fn on_key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.open_selected(tx);
             return true;
         }
+    }
+    if let Key::Command(c) = ev.key
+        && ev.mods.cmd
+        && let Some(mode) = ViewMode::shortcut(c)
+    {
+        s.set_mode(mode);
+        return true;
     }
     if rune_kit::shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
