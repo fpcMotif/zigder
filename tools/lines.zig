@@ -16,7 +16,7 @@ pub fn main(init: std.process.Init) !void {
             var dir = try cwd.openDir(io, root, .{ .iterate = true });
             defer dir.close(io);
             var walker = try dir.walk(gpa);
-            defer walker.deinit();
+            defer walker.deinit(io);
             outer: while (try walker.next(io)) |entry| {
                 if (entry.kind != .file) continue;
                 for (skip) |s| if (std.mem.indexOf(u8, entry.path, s) != null) continue :outer;
