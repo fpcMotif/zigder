@@ -1836,7 +1836,7 @@ mod tests {
         let out = std::process::Command::new("sh")
             .arg("-c")
             .arg(format!(
-                "cd \"$1\" && for i in $(seq 1 $2); do cd d$i || exit 1; done && {script}"
+                "cd \"$1\" && for i in $(seq 1 $2); do cd -P ./d$i || exit 1; done && {script}"
             ))
             .arg("sh")
             .arg(root)
@@ -1851,7 +1851,7 @@ mod tests {
         let ok = std::process::Command::new("sh")
             .arg("-c")
             .arg(
-                "mkdir -p \"$1\" && cd \"$1\" && for i in $(seq 1 $2); do mkdir d$i && cd d$i || exit 1; done && echo leaf > leaf.txt",
+                "mkdir -p \"$1\" && cd \"$1\" && for i in $(seq 1 $2); do mkdir d$i && cd -P ./d$i || exit 1; done && echo leaf > leaf.txt",
             )
             .arg("sh")
             .arg(root)

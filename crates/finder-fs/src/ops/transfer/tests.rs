@@ -1207,7 +1207,7 @@ fn a_temp_says_whether_it_holds_a_copy_or_what_a_replace_swaps() {
 fn deep_sh(root: &Path, levels: usize, script: &str) -> String {
     let out = Command::new("sh")
         .arg("-c")
-        .arg(format!("cd \"$1\" && for i in $(seq 1 $2); do mkdir -p d$i && cd d$i || exit 1; done && {script}"))
+        .arg(format!("cd \"$1\" && for i in $(seq 1 $2); do mkdir -p d$i && cd -P ./d$i || exit 1; done && {script}"))
         .args(["sh".as_ref(), root.as_os_str(), levels.to_string().as_ref()])
         .output()
         .unwrap();

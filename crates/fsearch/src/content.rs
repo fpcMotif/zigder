@@ -276,8 +276,8 @@ impl Segment {
         }
         let mut dead = vec![0u64; ndocs.div_ceil(64)];
         if let Ok(b) = std::fs::read(dead_path(dir, id)) {
-            for (w, c) in dead.iter_mut().zip(b.chunks_exact(8)) {
-                *w = u64::from_le_bytes(c.try_into().unwrap());
+            for (w, c) in dead.iter_mut().zip(b.as_chunks::<8>().0) {
+                *w = u64::from_le_bytes(*c);
             }
         }
         let live_docs = ndocs - dead.iter().map(|w| w.count_ones() as usize).sum::<usize>();
@@ -346,12 +346,12 @@ fn content_hash(b: &[u8]) -> [u64; 2] {
         let x = [word(w, 0), word(w, 1), word(w, 2), word(w, 3)];
         s = [mix(x[0] ^ K[0], x[1] ^ s[0]), mix(x[1] ^ K[1], x[0] ^ s[1]), mix(x[2] ^ K[2], x[3] ^ s[2]), mix(x[3] ^ K[3], x[2] ^ s[3])];
     };
-    let mut blocks = b.chunks_exact(32);
-    for w in &mut blocks {
+    let (blocks, rest) = b.as_chunks::<32>();
+    for w in blocks {
         step(w);
     }
     let mut last = [0u8; 32];
-    last[..blocks.remainder().len()].copy_from_slice(blocks.remainder());
+    last[..rest.len()].copy_from_slice(rest);
     step(&last);
     let h0 = mix(mix(s[0] ^ K[1], s[2] ^ K[2]) ^ s[1], s[3] ^ K[0]);
     let h1 = mix(mix(s[1] ^ K[3], s[3] ^ K[1]) ^ s[0], s[2] ^ K[2]);
@@ -2136,7 +2136,8 @@ fn verify_from<'a>(
         }
         READ_BUF.with_borrow_mut(|b| {
             if b.capacity() > 256 << 10 {
-                *b = Vec::new();
+                b.clear();
+                b.shrink_to_fit();
             }
         });
     };
