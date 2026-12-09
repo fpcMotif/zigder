@@ -8,7 +8,7 @@ use rune_kit::shell::PaneState;
 use rune_kit::{SortDir, TableState};
 
 use crate::engine;
-use crate::folder::{self, Column, Folder, Row};
+use crate::folder::{self, Column, Folder, Pane, Row};
 use crate::look::{self, Details, Loaded};
 use crate::work::{Finished, Work};
 
@@ -33,6 +33,32 @@ pub struct Arrival {
     pub folder: Result<Folder, String>,
     pub target: PathBuf,
     pub step: Move,
+    pub parents: Vec<Pane>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    Icon,
+    List,
+    Column,
+    Gallery,
+}
+
+impl ViewMode {
+    pub const ALL: [ViewMode; 4] = [ViewMode::Icon, ViewMode::List, ViewMode::Column, ViewMode::Gallery];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ViewMode::Icon => "Icons",
+            ViewMode::List => "List",
+            ViewMode::Column => "Columns",
+            ViewMode::Gallery => "Gallery",
+        }
+    }
+
+    pub fn shortcut(c: char) -> Option<ViewMode> {
+        ViewMode::ALL.into_iter().zip(['1', '2', '3', '4']).find(|&(_, d)| d == c).map(|(m, _)| m)
+    }
 }
 
 pub enum Found {
@@ -84,6 +110,10 @@ pub struct State {
     pub info_for: Vec<PathBuf>,
     pub details: Option<Details>,
     pub infos: Latest<Details>,
+    pub mode: ViewMode,
+    pub width: f32,
+    pub panes: Vec<Pane>,
+    pub hero: Option<(PathBuf, Image)>,
 }
 
 impl State {
@@ -135,6 +165,10 @@ impl State {
             info_for: Vec::new(),
             details: None,
             infos: Latest::default(),
+            mode: ViewMode::List,
+            width: 0.0,
+            panes: Vec::new(),
+            hero: None,
         };
         s.request(home, Move::Reload);
         s
@@ -189,7 +223,52 @@ impl State {
         self.follow();
     }
 
+    pub fn set_mode(&mut self, mode: ViewMode) {
+        if mode == self.mode {
+            return;
+        }
+        self.mode = mode;
+        self.panes.clear();
+        if mode == ViewMode::Column {
+            self.reload();
+        }
+        self.follow();
+    }
+
+    pub fn cursor_row(&self) -> Option<&Row> {
+        let name = self.table.cursor().filter(|id| self.table.is_selected(id))?;
+        self.rows.iter().find(|r| r.entry.name == name)
+    }
+
+    pub fn pick(&mut self, name: &str) {
+        self.menu = None;
+        self.table.select(name.to_owned());
+        if self.mode == ViewMode::Column && self.rows.iter().any(|r| r.entry.name == name && r.is_folder()) {
+            self.navigate(self.path.join(name));
+        }
+        self.follow();
+    }
+
+    pub fn choose_in_pane(&mut self, pane: &Path, name: &str, folder: bool) {
+        self.menu = None;
+        if folder {
+            self.navigate(pane.join(name));
+        } else {
+            self.reselect = vec![name.to_owned()];
+            self.navigate(pane.to_path_buf());
+        }
+    }
+
+    fn follow_hero(&mut self) {
+        let shown = (self.mode == ViewMode::Gallery).then(|| self.cursor_row()).flatten().map(|r| self.path.join(&r.entry.name)).filter(|p| look::is_image(p));
+        if self.hero.as_ref().map(|(p, _)| p) == shown.as_ref() {
+            return;
+        }
+        self.hero = shown.and_then(|p| self.images.as_ref().map(|c| (p.clone(), c.file(&p, 1024.0, 2.0))));
+    }
+
     pub fn follow(&mut self) {
+        self.follow_hero();
         if self.looking.is_some()
             && let Some(path) = self.subject()
         {
@@ -228,10 +307,14 @@ impl State {
             self.notice = None;
         }
         let (hidden, by, dir) = (self.hidden, self.by, self.dir);
-        self.arrivals.request((target, step), move |(target, step)| Arrival {
-            folder: folder::load(&target, hidden, by, dir),
-            target,
-            step,
+        let home = (self.mode == ViewMode::Column).then(engine::home);
+        self.arrivals.request((target, step), move |(target, step)| {
+            let folder = folder::load(&target, hidden, by, dir);
+            let parents = match (&folder, home) {
+                (Ok(f), Some(home)) => folder::parents(&f.path, &home, hidden, by, dir),
+                _ => Vec::new(),
+            };
+            Arrival { folder, target, step, parents }
         });
     }
 
@@ -267,7 +350,7 @@ impl State {
     }
 
     pub fn arrive(&mut self, arrival: Arrival, tx: &mut Tx) {
-        let Arrival { folder, target, step } = arrival;
+        let Arrival { folder, target, step, parents } = arrival;
         let folder = match folder {
             Ok(folder) => folder,
             Err(e) => {
@@ -292,6 +375,7 @@ impl State {
         self.path = folder.path;
         self.rows = folder.rows;
         self.free = folder.free;
+        self.panes = parents;
         self.loaded = true;
         if !self.reselect.is_empty() {
             self.table.clear_selection();

@@ -14,6 +14,20 @@ pub struct Row {
     pub size: String,
 }
 
+impl Row {
+    pub fn is_folder(&self) -> bool {
+        self.entry.is_dir() && !self.entry.package
+    }
+}
+
+pub struct Pane {
+    pub path: PathBuf,
+    pub rows: Vec<Row>,
+    pub chosen: String,
+}
+
+const PARENT_PANES: usize = 3;
+
 pub struct Folder {
     pub path: PathBuf,
     pub rows: Vec<Row>,
@@ -60,6 +74,19 @@ pub fn load(path: &Path, hidden: bool, by: Column, dir: SortDir) -> Result<Folde
         .collect();
     sort(&mut rows, by, dir);
     Ok(Folder { path: path.to_path_buf(), rows, free: available(path) })
+}
+
+pub fn parents(path: &Path, home: &Path, hidden: bool, by: Column, dir: SortDir) -> Vec<Pane> {
+    let mut panes = Vec::new();
+    let mut at = path;
+    while panes.len() < PARENT_PANES && at != home {
+        let (Some(up), Some(chosen)) = (at.parent(), at.file_name()) else { break };
+        let Ok(folder) = load(up, hidden, by, dir) else { break };
+        panes.push(Pane { path: folder.path, rows: folder.rows, chosen: chosen.to_string_lossy().into_owned() });
+        at = up;
+    }
+    panes.reverse();
+    panes
 }
 
 fn available(path: &Path) -> Option<u64> {
