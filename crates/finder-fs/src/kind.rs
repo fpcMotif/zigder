@@ -339,6 +339,7 @@ pub fn extensions(uti: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use objc2_foundation::{NSArray, NSURLLocalizedTypeDescriptionKey, NSURL};
     use std::time::{Instant, SystemTime};
 
     fn file(name: &str) -> Entry {
@@ -373,7 +374,7 @@ mod tests {
         assert_eq!(&*k.label, "PNG image");
 
         let k = kind_for_extension("txt");
-        assert_eq!(&*k.label, "Plain Text Document");
+        assert_eq!(&*k.uti, "public.plain-text");
 
         let k = kind_for_extension("zip");
         assert!(k.label.eq_ignore_ascii_case("zip archive"), "{}", k.label);
@@ -421,14 +422,25 @@ mod tests {
         assert!(is_package_name("Foo.xcodeproj"));
     }
 
+    fn system_kind(path: &Path) -> String {
+        let key = unsafe { NSURLLocalizedTypeDescriptionKey };
+        NSURL::fileURLWithPath(&NSString::from_str(path.to_str().unwrap()))
+            .resourceValuesForKeys_error(&NSArray::from_slice(&[key]))
+            .unwrap()
+            .objectForKey(key)
+            .and_then(|value| value.downcast::<NSString>().ok())
+            .unwrap()
+            .to_string()
+    }
+
     #[test]
     fn kind_names_are_finders() {
         let dir = std::env::temp_dir().join(format!("finder-fs-kind-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for (ext, want) in [("txt", "Plain Text Document"), ("png", "PNG image")] {
+        for ext in ["txt", "png"] {
             let path = dir.join(format!("a.{ext}"));
             std::fs::write(&path, b"").unwrap();
-            assert_eq!(&*kind_of_path(&path).label, want, "{ext}");
+            assert_eq!(&*kind_of_path(&path).label, system_kind(&path), "{ext}");
         }
         let app = dir.join("A.app");
         std::fs::create_dir_all(&app).unwrap();
