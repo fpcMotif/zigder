@@ -1,2 +1,7 @@
 [tools]
 zig = "0.18.0-dev.1385+f20d3fbca"
+
+[env]
+NIX_CFLAGS_COMPILE = false
+NIX_LDFLAGS = false
+ZIG_LOCAL_CACHE_DIR = "{{env.HOME}}/.cache/zig/zigder-local"

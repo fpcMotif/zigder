@@ -64,35 +64,37 @@ fn applyDisk(root: []const u8, dirty: *Dirty, op: LiveOp) !void {
         .write => |w| {
             const p = prop.pathOf(&ab, root, leafRel(&rb, w.dir, w.leaf));
             if (!support.existsAt("{s}", .{parentOf(p)})) return;
-            try support.sh("rm -rf '{s}' && head -c {d} /dev/zero > '{s}'", .{ p, 1 + @as(u32, w.size) * 7, p });
+            try support.removeTree("{s}", .{p});
+            try support.writeAt(.{ .zeros = 1 + @as(u32, w.size) * 7 }, "{s}", .{p});
             dirty.mark(parentOf(p), false);
         },
         .mkdir => |m| {
             const p = prop.pathOf(&ab, root, leafRel(&rb, m.dir, m.leaf));
             if (!support.existsAt("{s}", .{parentOf(p)})) return;
-            try support.sh("rm -rf '{s}' && mkdir '{s}'", .{ p, p });
-            if (m.fill) try support.sh("printf abc > '{s}/inner'", .{p});
+            try support.removeTree("{s}", .{p});
+            try support.makeDirs("{s}", .{p});
+            if (m.fill) try support.writeAt(.{ .text = "abc" }, "{s}/inner", .{p});
             dirty.mark(parentOf(p), false);
             dirty.mark(p, false);
         },
         .remove => |r| {
             const p = prop.pathOf(&ab, root, leafRel(&rb, r.dir, r.leaf));
             if (!support.existsAt("{s}", .{p})) return;
-            try support.sh("rm -rf '{s}'", .{p});
+            try support.removeTree("{s}", .{p});
             dirty.mark(parentOf(p), false);
         },
         .remove_dir => |d| {
             if (d == 0) return;
             const p = prop.pathOf(&ab, root, dir_rel[d]);
             if (!support.existsAt("{s}", .{p})) return;
-            try support.sh("rm -rf '{s}'", .{p});
+            try support.removeTree("{s}", .{p});
             dirty.mark(parentOf(p), false);
             dirty.mark(p, false);
         },
         .make_dir => |d| {
             const p = prop.pathOf(&ab, root, dir_rel[d]);
             if (support.existsAt("{s}", .{p})) return;
-            try support.sh("mkdir -p '{s}'", .{p});
+            try support.makeDirs("{s}", .{p});
             dirty.mark(parentOf(p), false);
         },
         .rescan => |d| {

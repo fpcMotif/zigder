@@ -130,7 +130,7 @@ fn runStep(
 ) !void {
     if (op == .user_create) {
         user_files.* += 1;
-        try support.sh("printf u > '{s}/{d}_user_{d}.txt'", .{ root, op.user_create, user_files.* });
+        try support.writeAt(.{ .text = "u" }, "{s}/{d}_user_{d}.txt", .{ root, op.user_create, user_files.* });
         if (op.user_create % 2 == 0) return;
         const kind = s.overlay.kind();
         s.engine.recordChange(root);

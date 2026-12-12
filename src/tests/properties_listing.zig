@@ -160,14 +160,14 @@ fn createSlot(m: *DiskModel, root: []const u8, i: u8) !void {
     var buf: [512]u8 = undefined;
     const p = prop.pathOf(&buf, root, "");
     if (i == dir_slot) {
-        try support.sh("mkdir '{s}/{s}'", .{ p, names[i] });
+        try support.makeDirs("{s}/{s}", .{ p, names[i] });
         m.slots[i] = .{ .present = true, .is_dir = true };
         return;
     }
     var cbuf: [32]u8 = undefined;
     const generation = m.next_generation;
     m.next_generation += 1;
-    try support.sh("printf '%s' '{s}' > '{s}/{s}'", .{ contentOf(&cbuf, generation), p, names[i] });
+    try support.writeAt(.{ .text = contentOf(&cbuf, generation) }, "{s}/{s}", .{ p, names[i] });
     m.slots[i] = .{ .present = true, .generation = generation };
 }
 
@@ -177,7 +177,7 @@ fn apply(s: *AppState, m: *DiskModel, root: []const u8, op: ListingOp) !void {
         .create => |i| try createSlot(m, root, i),
         .remove => |i| {
             if (!m.slots[i].present) return;
-            try support.sh("rm -rf '{s}/{s}'", .{ root, names[i] });
+            try support.removeTree("{s}/{s}", .{ root, names[i] });
             m.slots[i] = .{};
         },
         .tag => |t| {
