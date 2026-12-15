@@ -162,9 +162,41 @@ pub fn build(b: *std.Build) void {
     rules_step.dependOn(&rules_test_run.step);
     rules_step.dependOn(&rules_run.step);
 
-    const check_step = b.step("check", "Run line limit, rules, Debug tests, and ReleaseFast tests");
-    check_step.dependOn(&lines_run.step);
-    check_step.dependOn(rules_step);
-    check_step.dependOn(&test_run.step);
-    check_step.dependOn(&test_fast_run.step);
+    const index_build_run = b.addRunArtifact(cli);
+    index_build_run.has_side_effects = true;
+    index_build_run.addArgs(&.{ "index-build", "--root" });
+    index_build_run.addDirectoryArg(b.path("src"));
+    index_build_run.addArg("--out");
+    const search_index = index_build_run.addOutputFileArg("src.zidx");
+    index_build_run.step.dependOn(&lines_run.step);
+    index_build_run.step.dependOn(rules_step);
+    index_build_run.step.dependOn(&test_run.step);
+    index_build_run.step.dependOn(&test_fast_run.step);
+
+    const search_step = b.step("search", "After every other check passes, index src with zigder-cli and search it");
+    for (real_searches) |s| {
+        const search_run = b.addRunArtifact(cli);
+        search_run.has_side_effects = true;
+        search_run.addArgs(&.{ "search", "--json", "--limit", "200", "--index" });
+        search_run.addFileArg(search_index);
+        search_run.addArgs(s.query);
+        search_run.addCheck(.{ .expect_stdout_match = s.expected_path });
+        search_run.expectExitCode(0);
+        search_step.dependOn(&search_run.step);
+    }
+
+    const check_step = b.step("check", "Run line limit, rules, Debug tests, ReleaseFast tests, then real CLI searches");
+    check_step.dependOn(search_step);
 }
+
+const RealSearch = struct {
+    query: []const []const u8,
+    expected_path: []const u8,
+};
+
+const real_searches = [_]RealSearch{
+    .{ .query = &.{"cli"}, .expected_path = "\"path\":\"/cli.zig\"" },
+    .{ .query = &.{ "app", "commands" }, .expected_path = "\"path\":\"/app/commands.zig\"" },
+    .{ .query = &.{ "ext:zig", "search" }, .expected_path = "\"path\":\"/search/search.zig\"" },
+    .{ .query = &.{ "kind:dir", "index" }, .expected_path = "\"path\":\"/index\"" },
+};
