@@ -2139,7 +2139,7 @@ async function openSyncModal() {
     ah3.textContent = "Optional Write Token (ADMIN_TOKEN)";
     const ap = document.createElement("p");
     ap.className = "panel-sub";
-    ap.textContent = "If you set a Wrangler secret ADMIN_TOKEN, paste it here for this browser session.";
+    ap.textContent = "If you set a Worker secret named ADMIN_TOKEN, paste it here for this browser session.";
     const aRow = document.createElement("div");
     aRow.className = "ask-text-row";
     const aIn = document.createElement("input");
