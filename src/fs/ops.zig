@@ -18,6 +18,7 @@ extern "c" fn lstat(path: [*:0]const u8, buf: *std.c.Stat) c_int;
 const COPYFILE_ALL: u32 = 0x0F;
 const COPYFILE_RECURSIVE: u32 = 1 << 15;
 const COPYFILE_NOFOLLOW: u32 = (1 << 18) | (1 << 19);
+const CLONE_NOFOLLOW: u32 = 0x0001;
 const RENAME_EXCL: c_uint = 0x4;
 const O_WRONLY: c_int = 0x0001;
 const O_CREAT: c_int = 0x0200;
@@ -74,7 +75,7 @@ pub fn copyToExactPath(gpa: std.mem.Allocator, src: []const u8, dst: []const u8)
     defer gpa.free(src_z);
     const dst_z = try gpa.dupeSentinel(u8, dst, 0);
     defer gpa.free(dst_z);
-    if (clonefile(src_z, dst_z, 0) == 0) return;
+    if (clonefile(src_z, dst_z, CLONE_NOFOLLOW) == 0) return;
     if (pathExists(dst)) return error.DestinationExists;
     if (copyfile(src_z, dst_z, null, COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW) != 0) {
         return error.CopyFailed;

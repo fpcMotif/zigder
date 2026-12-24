@@ -9,6 +9,7 @@ const commands = @import("../app/commands.zig");
 const support = @import("support.zig");
 
 extern "c" fn lstat(path: [*:0]const u8, buf: *std.c.Stat) c_int;
+extern "c" fn readlink(path: [*:0]const u8, buf: [*]u8, len: usize) isize;
 
 test "fileops: batch duplicate undoes and redoes all items in one transaction" {
     const gpa = std.testing.allocator;
@@ -379,4 +380,65 @@ test "safety: entry creation and rename reject traversal/nul names and failed mo
     try std.testing.expectError(error.RenameFailed, fs_ops.moveToExactPath(gpa, ro_dir, dst_dir));
     try std.testing.expect(support.existsAt("{s}/ro_parent/dir/precious.txt", .{root}));
     try std.testing.expect(!support.existsAt("{s}/dst/dir", .{root}));
+}
+
+fn linkTarget(path: []const u8, out: []u8) ![]const u8 {
+    var pz: [256]u8 = undefined;
+    const z = try std.fmt.bufPrintSentinel(&pz, "{s}", .{path}, 0);
+    const n = readlink(z, out.ptr, out.len);
+    if (n < 0) return error.NotASymlink;
+    return out[0..@intCast(n)];
+}
+
+test "fileops: duplicate and paste keep symlinks as symlinks, undo removes them, plain items still copy" {
+    const gpa = std.testing.allocator;
+    const tmp = try support.TempDir.create("/tmp/zigder-fsym");
+    defer tmp.cleanup();
+    const root = tmp.path();
+
+    try support.sh("mkdir -p '{s}/tdir' '{s}/dst' && printf 'x' > '{s}/tdir/in.txt' && printf 'f' > '{s}/target.txt' && ln -s target.txt '{s}/lf' && ln -s tdir '{s}/ld' && mkdir '{s}/plain_dir' && printf 'p' > '{s}/plain_dir/p.txt' && printf 'q' > '{s}/plain.txt'", .{ root, root, root, root, root, root, root, root, root });
+
+    var undo: fs_undo.UndoStack = .{};
+    defer undo.deinit(gpa);
+
+    const names = [_][]const u8{ "lf", "ld" };
+    const targets = [_][]const u8{ "target.txt", "tdir" };
+    for (names, targets) |name, want| {
+        var sb: [128]u8 = undefined;
+        var db: [128]u8 = undefined;
+        var tb: [64]u8 = undefined;
+        const src = try std.fmt.bufPrint(&sb, "{s}/{s}", .{ root, name });
+        const dup = try std.fmt.bufPrint(&db, "{s}/{s} copy", .{ root, name });
+        var batch = try undo.duplicateBatch(gpa, &.{src});
+        defer batch.deinit(gpa);
+        try std.testing.expectEqual(@as(usize, 1), batch.succeeded);
+        try std.testing.expectEqualStrings(want, try linkTarget(dup, &tb));
+        var u = try undo.undo(gpa);
+        defer u.deinit(gpa);
+        try std.testing.expectEqual(fs_undo.UndoStatus.ok, u.status);
+        try std.testing.expect(!support.existsAt("{s}", .{dup}));
+    }
+
+    var pb: [128]u8 = undefined;
+    var tb: [64]u8 = undefined;
+    const src = try std.fmt.bufPrint(&pb, "{s}/ld", .{root});
+    var dstb: [128]u8 = undefined;
+    const dst_dir = try std.fmt.bufPrint(&dstb, "{s}/dst", .{root});
+    var pasted = try undo.pasteBatch(gpa, &.{src}, dst_dir);
+    defer pasted.deinit(gpa);
+    try std.testing.expectEqual(@as(usize, 1), pasted.succeeded);
+    var lb: [128]u8 = undefined;
+    try std.testing.expectEqualStrings("tdir", try linkTarget(try std.fmt.bufPrint(&lb, "{s}/ld", .{dst_dir}), &tb));
+    var up = try undo.undo(gpa);
+    defer up.deinit(gpa);
+    try std.testing.expectEqual(fs_undo.UndoStatus.ok, up.status);
+
+    const plain_a = try std.fmt.bufPrint(&pb, "{s}/plain.txt", .{root});
+    var pb2: [128]u8 = undefined;
+    const plain_b = try std.fmt.bufPrint(&pb2, "{s}/plain_dir", .{root});
+    var plain = try undo.duplicateBatch(gpa, &.{ plain_a, plain_b });
+    defer plain.deinit(gpa);
+    try std.testing.expectEqual(@as(usize, 2), plain.succeeded);
+    try std.testing.expect(support.existsAt("{s}/plain copy.txt", .{root}));
+    try std.testing.expect(support.existsAt("{s}/plain_dir copy/p.txt", .{root}));
 }
