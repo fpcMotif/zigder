@@ -164,7 +164,7 @@ pub fn pathOf(buf: []u8, root: []const u8, rel: []const u8) []const u8 {
 pub fn writeFile(root: []const u8, rel: []const u8, content: []const u8) !void {
     std.debug.assert(rel.len > 0);
     std.debug.assert(std.mem.indexOfScalar(u8, content, '\'') == null);
-    try support.sh("printf '%s' '{s}' > '{s}{s}'", .{ content, root, rel });
+    try support.writeAt(.{ .text = content }, "{s}{s}", .{ root, rel });
 }
 
 pub const Tree = struct {

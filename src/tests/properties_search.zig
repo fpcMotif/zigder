@@ -212,14 +212,15 @@ fn applySession(s: *app_mod.AppState, env: *SessionEnv, op: SessionOp) !void {
         .add_file => |in_sub| {
             env.files += 1;
             const dir = if (in_sub) prop.pathOf(&pb, root, "/sub") else root;
-            try support.sh("printf n > '{s}/f{d}.txt'", .{ dir, env.files });
+            try support.writeAt(.{ .text = "n" }, "{s}/f{d}.txt", .{ dir, env.files });
             s.engine.recordChange(dir);
             s.syncWithEngine();
         },
         .remove_file => |k| {
             if (env.files == 0) return;
             const n = 1 + @as(u16, k) % env.files;
-            try support.sh("rm -f '{s}/f{d}.txt' '{s}/sub/f{d}.txt'", .{ root, n, root, n });
+            try support.removeTree("{s}/f{d}.txt", .{ root, n });
+            try support.removeTree("{s}/sub/f{d}.txt", .{ root, n });
             s.engine.recordChange(root);
             s.engine.recordChange(prop.pathOf(&pb, root, "/sub"));
             s.syncWithEngine();

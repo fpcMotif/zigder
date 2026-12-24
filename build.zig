@@ -51,6 +51,67 @@ fn createAppModule(
     return mod;
 }
 
+const test_shards = 8;
+const fast_group_shards = 3;
+
+const fast_groups = [_][]const []const u8{
+    &.{ "tests.ui.", "tests.state.", "tests.app.", "tests.commands.", "tests.media." },
+    &.{
+        "tests.properties.",
+        "tests.properties_ui.",
+        "tests.properties_overlay.",
+        "tests.properties_listing.",
+        "tests.properties_guards.",
+        "tests.properties_search.",
+        "tests.properties_undo.",
+        "tests.invariants_machines.",
+    },
+    &.{
+        "tests.test.",
+        "tests.search.",
+        "tests.engine.",
+        "tests.fileops.",
+        "tests.invariants_engine.",
+        "tests.invariants_fs.",
+        "tests.invariants_index.",
+        "tests.invariants_paths.",
+        "tests.invariants_search.",
+        "tests.properties_engine.",
+        "tests.properties_fsops.",
+        "tests.properties_index.",
+        "tests.properties_search_large.",
+    },
+};
+
+fn addTestShards(
+    b: *std.Build,
+    step: *std.Build.Step,
+    filters: []const []const u8,
+    rerun: bool,
+    shards: usize,
+    module: *std.Build.Module,
+) *std.Build.Step.Compile {
+    const tests = b.addTest(.{
+        .filters = filters,
+        .root_module = module,
+        .test_runner = .{ .path = b.path("tools/test_runner.zig"), .mode = .simple },
+    });
+    for (0..shards) |shard| {
+        const run = b.addRunArtifact(tests);
+        run.addArg(b.fmt("--shard={d}/{d}", .{ shard, shards }));
+        run.expectExitCode(0);
+        run.has_side_effects = rerun;
+        step.dependOn(&run.step);
+    }
+    return tests;
+}
+
+fn testNamesOf(b: *std.Build, tests: *std.Build.Step.Compile) std.Build.LazyPath {
+    const list = b.addRunArtifact(tests);
+    list.addArg("--list");
+    return list.captureStdErr(.{});
+}
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const opt_arg = b.option(std.builtin.Optimize, "optimize", "Prioritize performance, safety, or binary size");
@@ -58,6 +119,7 @@ pub fn build(b: *std.Build) void {
     const test_optimize = opt_arg orelse .debug;
     const portable = b.option(bool, "portable", "Use portable text and CPU rendering") orelse false;
     const filters = b.option([]const []const u8, "test-filter", "Run only matching tests") orelse &.{};
+    const rerun = b.option(bool, "rerun", "Run tests even when an identical test binary already passed") orelse false;
 
     const nanoui = b.dependency("nanoui", .{
         .target = target,
@@ -122,21 +184,35 @@ pub fn build(b: *std.Build) void {
             .optimize = test_optimize,
             .portable = portable,
         }).module("nanoui");
-    const tests = b.addTest(.{
-        .filters = filters,
-        .root_module = createAppModule(b, "src/tests.zig", target, test_optimize, test_nanoui),
-    });
-    const test_run = b.addRunArtifact(tests);
-    test_run.has_side_effects = true;
-    b.step("test", "Run zigder tests").dependOn(&test_run.step);
+    const test_step = b.step("test", "Run zigder tests");
+    const all_tests = addTestShards(b, test_step, filters, rerun, test_shards, createAppModule(b, "src/tests.zig", target, test_optimize, test_nanoui));
 
-    const test_fast = b.addTest(.{
-        .filters = filters,
-        .root_module = createAppModule(b, "src/tests.zig", target, .fast, bench_nanoui),
-    });
-    const test_fast_run = b.addRunArtifact(test_fast);
-    test_fast_run.has_side_effects = true;
-    b.step("test-fast", "Run zigder tests in ReleaseFast").dependOn(&test_fast_run.step);
+    const runner_tests = b.addTest(.{ .root_module = b.createModule(.{
+        .root_source_file = b.path("tools/test_runner.zig"),
+        .target = b.graph.host,
+        .optimize = .fast,
+    }) });
+    test_step.dependOn(&b.addRunArtifact(runner_tests).step);
+
+    const test_fast_step = b.step("test-fast", "Run zigder tests in ReleaseFast");
+    if (filters.len != 0) {
+        _ = addTestShards(b, test_fast_step, filters, rerun, test_shards, createAppModule(b, "src/tests.zig", target, .fast, bench_nanoui));
+    } else {
+        const partition_module = b.createModule(.{
+            .root_source_file = b.path("tools/partition.zig"),
+            .target = b.graph.host,
+            .optimize = .fast,
+        });
+        const partition = b.addRunArtifact(b.addExecutable(.{ .name = "partition", .root_module = partition_module }));
+        partition.addFileArg(testNamesOf(b, all_tests));
+        for (fast_groups) |group| {
+            const group_tests = addTestShards(b, test_fast_step, group, rerun, fast_group_shards, createAppModule(b, "src/tests.zig", target, .fast, bench_nanoui));
+            partition.addFileArg(testNamesOf(b, group_tests));
+        }
+        partition.expectExitCode(0);
+        test_fast_step.dependOn(&partition.step);
+        test_fast_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = partition_module })).step);
+    }
 
     const lines_exe = b.addExecutable(.{
         .name = "lines",
@@ -165,6 +241,6 @@ pub fn build(b: *std.Build) void {
     const check_step = b.step("check", "Run line limit, rules, Debug tests, and ReleaseFast tests");
     check_step.dependOn(&lines_run.step);
     check_step.dependOn(rules_step);
-    check_step.dependOn(&test_run.step);
-    check_step.dependOn(&test_fast_run.step);
+    check_step.dependOn(test_step);
+    check_step.dependOn(test_fast_step);
 }

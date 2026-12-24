@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const walk = @import("../index/walk.zig");
 const index_build = @import("../index/build.zig");
 const engine_mod = @import("../index/engine.zig");
@@ -11,6 +12,65 @@ pub fn sh(comptime fmt_str: []const u8, args: anytype) !void {
     var buf: [1024]u8 = undefined;
     const cmd = try std.fmt.bufPrintSentinel(&buf, fmt_str, args, 0);
     try std.testing.expectEqual(@as(c_int, 0), system(cmd));
+}
+
+const TreeVisit = *const fn ([*:0]const u8, *const anyopaque, c_int, *anyopaque) callconv(.c) c_int;
+extern "c" fn nftw(path: [*:0]const u8, visit: TreeVisit, max_fds: c_int, flags: c_int) c_int;
+extern "c" fn remove(path: [*:0]const u8) c_int;
+
+const FTW_PHYS: c_int = 1;
+const FTW_DEPTH: c_int = if (builtin.os.tag.isDarwin()) 4 else 8;
+
+fn removeVisited(path: [*:0]const u8, _: *const anyopaque, _: c_int, _: *anyopaque) callconv(.c) c_int {
+    return remove(path);
+}
+
+pub fn removeTree(comptime fmt_str: []const u8, args: anytype) !void {
+    var buf: [1024]u8 = undefined;
+    const pz = try std.fmt.bufPrintSentinel(&buf, fmt_str, args, 0);
+    var st: std.c.Stat = undefined;
+    if (lstat(pz, &st) != 0) return;
+    const removed = if (std.c.S.ISDIR(st.mode)) nftw(pz, removeVisited, 16, FTW_PHYS | FTW_DEPTH) else remove(pz);
+    try std.testing.expectEqual(@as(c_int, 0), removed);
+}
+
+pub fn makeDirs(comptime fmt_str: []const u8, args: anytype) !void {
+    var buf: [1024]u8 = undefined;
+    const pz = try std.fmt.bufPrintSentinel(&buf, fmt_str, args, 0);
+    for (1..pz.len + 1) |end| {
+        if (end != pz.len and buf[end] != '/') continue;
+        const kept = buf[end];
+        buf[end] = 0;
+        _ = std.c.mkdir(@ptrCast(&buf), 0o755);
+        buf[end] = kept;
+    }
+    var st: std.c.Stat = undefined;
+    try std.testing.expectEqual(@as(c_int, 0), lstat(pz, &st));
+    try std.testing.expect(std.c.S.ISDIR(st.mode));
+}
+
+const FileBytes = union(enum) { text: []const u8, zeros: usize };
+
+pub fn writeAt(bytes: FileBytes, comptime fmt_str: []const u8, args: anytype) !void {
+    var buf: [1024]u8 = undefined;
+    const pz = try std.fmt.bufPrintSentinel(&buf, fmt_str, args, 0);
+    const fd = std.c.open(pz, .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true }, @as(c_uint, 0o644));
+    try std.testing.expect(fd >= 0);
+    defer _ = std.c.close(fd);
+    const zero_block: [4096]u8 = @splat(0);
+    var left: usize = switch (bytes) {
+        .text => |text| text.len,
+        .zeros => |len| len,
+    };
+    while (left > 0) {
+        const chunk: []const u8 = switch (bytes) {
+            .text => |text| text[text.len - left ..],
+            .zeros => zero_block[0..@min(left, zero_block.len)],
+        };
+        const wrote = std.c.write(fd, chunk.ptr, chunk.len);
+        try std.testing.expect(wrote > 0);
+        left -= @intCast(wrote);
+    }
 }
 
 pub fn existsAt(comptime fmt_str: []const u8, args: anytype) bool {
@@ -45,7 +105,7 @@ pub const TempDir = struct {
     }
 
     pub fn cleanup(self: *const TempDir) void {
-        if (self.len > 0) sh("rm -rf '{s}'", .{self.path()}) catch {};
+        if (self.len > 0) removeTree("{s}", .{self.path()}) catch {};
     }
 };
 

@@ -218,12 +218,12 @@ fn apply(s: *app_mod.AppState, m: *TabModel, root: []const u8, op: TabOp) !void 
             m.settle();
         },
         .remove => |f| {
-            try support.sh("rm -rf '{s}'", .{folderPath(&buf, root, f)});
+            try support.removeTree("{s}", .{folderPath(&buf, root, f)});
             m.remove(f);
         },
         .restore => |f| {
             if (!m.exists[folder_parent[f]]) return;
-            try support.sh("mkdir -p '{s}'", .{folderPath(&buf, root, f)});
+            try support.makeDirs("{s}", .{folderPath(&buf, root, f)});
             m.exists[f] = true;
         },
         .reload => {
